@@ -27,8 +27,8 @@ import (
 //     or more?
 //   - Trust: does the certificate lead to one the caller trusts? cera has
 //     no trust list of its own.
-//
-// Revocation and long-term validation (/DSS, OCSP, CRLs) are not checked.
+//   - Revocation: was the certificate revoked when it signed? cera reads
+//     what validation data is at hand (revocation.go) and fetches none.
 
 // ErrSignatureUnsupported is returned by [Signature.Verify] for a
 // signature cera cannot check: a subfilter or an algorithm it does not
@@ -80,6 +80,10 @@ type VerifyOptions struct {
 	// At is the time the certificates must be valid at; zero for the time
 	// of the signature (Signature.Time), or now when it has none.
 	At time.Time
+	// Validation is validation data the caller fetched — certificates,
+	// OCSP responses, CRLs —, used beside that of the document security
+	// store and of the signature, as intermediates and for revocation.
+	Validation Validation
 }
 
 // Changes say what was appended to a file after a signature.
@@ -121,10 +125,22 @@ type SignatureStatus struct {
 	Trusted    bool
 	TrustError error
 	// Timestamped reports that Signature.Time is the time of a timestamp
-	// token, signed by Timestamper, rather than the signer's claim. The
-	// timestamp authority's own chain is not checked.
-	Timestamped bool
-	Timestamper *x509.Certificate
+	// token, signed by Timestamper, rather than the signer's claim.
+	// TimestamperTrusted reports that Timestamper leads to one of the
+	// roots of the options, for timestamping, at the time checked;
+	// TimestamperTrustError says why not.
+	Timestamped           bool
+	Timestamper           *x509.Certificate
+	TimestamperTrusted    bool
+	TimestamperTrustError error
+	// Revocation is what the validation data at hand says of Certificate
+	// at the time checked, and TimestamperRevocation of Timestamper: the
+	// document security store (/DSS, the signature's /VRI entry and the
+	// rest), the revocation data the signature archives
+	// (adbe-revocationInfoArchival) and the options' Validation. Only the
+	// two certificates are checked, not those between them and a root.
+	Revocation            Revocation
+	TimestamperRevocation Revocation
 }
 
 // Signatures returns the signatures of the document, in the order they
@@ -322,6 +338,8 @@ func (s *Signature) Verify(opt VerifyOptions) (SignatureStatus, error) {
 	}
 
 	var tsCert *x509.Certificate
+	var rev revData
+	var tsCerts []*x509.Certificate // of the timestamp token
 	switch s.SubFilter {
 	case "adbe.pkcs7.detached", "ETSI.CAdES.detached":
 		sd, err := s.signed()
@@ -338,8 +356,10 @@ func (s *Signature) Verify(opt VerifyOptions) (SignatureStatus, error) {
 			return unsupported(err)
 		}
 		st.Intact = err == nil
+		rev.add("signature", nil, sd.OCSPs, sd.CRLs)
 		if ts := sd.SignatureTimestamp(); ts != nil {
-			st.Timestamped, tsCert = true, ts.Signed.Signer
+			st.Timestamped, tsCert, tsCerts = true, ts.Signed.Signer, ts.Signed.Certificates
+			rev.add("signature", nil, ts.Signed.OCSPs, ts.Signed.CRLs)
 		}
 	case "adbe.pkcs7.sha1":
 		// The signed data holds the SHA-1 digest of the bytes covered.
@@ -357,6 +377,7 @@ func (s *Signature) Verify(opt VerifyOptions) (SignatureStatus, error) {
 			return unsupported(err)
 		}
 		st.Intact = err == nil && bytes.Equal(sd.Content, digest)
+		rev.add("signature", nil, sd.OCSPs, sd.CRLs)
 	case "adbe.x509.rsa_sha1":
 		// A bare signature over the SHA-1 digest; the certificates are
 		// in /Cert, a string or an array of them, the signer's first.
@@ -404,7 +425,8 @@ func (s *Signature) Verify(opt VerifyOptions) (SignatureStatus, error) {
 			}
 			st.Certificate, st.Certificates = ts.Signed.Signer, ts.Signed.Certificates
 			st.Intact = bytes.Equal(digest, ts.Digest)
-			st.Timestamped, tsCert = true, ts.Signed.Signer
+			st.Timestamped, tsCert, tsCerts = true, ts.Signed.Signer, ts.Signed.Certificates
+			rev.add("signature", nil, ts.Signed.OCSPs, ts.Signed.CRLs)
 		}
 	default:
 		return unsupported(fmt.Errorf("subfilter %q", s.SubFilter))
@@ -417,27 +439,51 @@ func (s *Signature) Verify(opt VerifyOptions) (SignatureStatus, error) {
 	st.Changes = s.changes()
 	st.ChangesAllowed = s.allowed(st.Changes)
 
-	if opt.Roots != nil && st.Certificate != nil {
-		at := opt.At
-		if at.IsZero() {
-			at = s.Time
-		}
-		if at.IsZero() {
-			at = time.Now()
-		}
+	at := opt.At
+	if at.IsZero() {
+		at = s.Time
+	}
+	if at.IsZero() {
+		at = time.Now()
+	}
+	rev.add("options", opt.Validation.Certificates, opt.Validation.OCSPs, opt.Validation.CRLs)
+	rev.addDSS(s)
+	rev.add("signature", append(slices.Clone(st.Certificates), tsCerts...), nil, nil)
+
+	// The chains: to a root of the options, through the certificates of
+	// the signature, of the store and of the options.
+	var chain, tsChain []*x509.Certificate
+	if opt.Roots != nil {
 		inter := x509.NewCertPool()
 		if opt.Intermediates != nil {
 			inter = opt.Intermediates.Clone()
 		}
-		for _, c := range st.Certificates {
-			if c != st.Certificate {
-				inter.AddCert(c)
-			}
+		for _, c := range rev.certs {
+			inter.AddCert(c)
 		}
-		_, err := st.Certificate.Verify(x509.VerifyOptions{
-			Roots: opt.Roots, Intermediates: inter, CurrentTime: at, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-		})
-		st.Trusted, st.TrustError = err == nil, err
+		verify := func(c *x509.Certificate, usage x509.ExtKeyUsage) ([]*x509.Certificate, error) {
+			chains, err := c.Verify(x509.VerifyOptions{Roots: opt.Roots, Intermediates: inter, CurrentTime: at, KeyUsages: []x509.ExtKeyUsage{usage}})
+			if err != nil {
+				return nil, err
+			}
+			return chains[0], nil
+		}
+		if st.Certificate != nil {
+			var err error
+			chain, err = verify(st.Certificate, x509.ExtKeyUsageAny)
+			st.Trusted, st.TrustError = err == nil, err
+		}
+		if tsCert != nil {
+			var err error
+			tsChain, err = verify(tsCert, x509.ExtKeyUsageTimeStamping)
+			st.TimestamperTrusted, st.TimestamperTrustError = err == nil, err
+		}
+	}
+	if st.Certificate != nil {
+		st.Revocation = rev.check(st.Certificate, rev.issuer(st.Certificate, chain), at)
+	}
+	if tsCert != nil {
+		st.TimestamperRevocation = rev.check(tsCert, rev.issuer(tsCert, tsChain), at)
 	}
 	return st, nil
 }

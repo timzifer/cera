@@ -126,6 +126,11 @@ type SignedData struct {
 	// Timestamp is the timestamp token over the signature, if it has one
 	// (the signature-time-stamp attribute); see Timestamp.
 	TimestampToken []byte
+	// CRLs and OCSPs are the revocation data the signer archived with the
+	// signature (the signed attribute adbe-revocationInfoArchival) and
+	// the CRLs the signed data carries: DER CertificateLists and OCSP
+	// responses.
+	CRLs, OCSPs [][]byte
 
 	si     signerInfo
 	digest crypto.Hash
@@ -173,12 +178,26 @@ func Parse(der []byte) (*SignedData, error) {
 		}
 	}
 	out.Signer = out.findSigner()
+	for rest := sd.CRLs.Bytes; len(rest) > 0; {
+		var raw asn1.RawValue
+		var err error
+		if rest, err = asn1.Unmarshal(rest, &raw); err != nil {
+			break
+		}
+		if raw.Class == asn1.ClassUniversal { // not an other revocation format
+			out.CRLs = append(out.CRLs, raw.FullBytes)
+		}
+	}
 	for _, a := range attributes(out.si.SignedAttrs.Bytes) {
-		if a.Type.Equal(oidSigningTime) {
+		switch {
+		case a.Type.Equal(oidSigningTime):
 			var t time.Time
 			if _, err := asn1.Unmarshal(a.Values.Bytes, &t); err == nil {
 				out.SigningTime = t
 			}
+		case a.Type.Equal(oidRevocationArchive):
+			crls, ocsps := revocationArchive(a.Values.Bytes)
+			out.CRLs, out.OCSPs = append(out.CRLs, crls...), append(out.OCSPs, ocsps...)
 		}
 	}
 	for _, a := range attributes(out.si.UnsignedAttrs.Bytes) {
@@ -263,9 +282,57 @@ func (s *SignedData) Verify(digest []byte, cert *x509.Certificate) error {
 		der[0] = 0x31
 		h := s.digest.New()
 		h.Write(der)
-		signed = h.Sum(nil)
+		return verifyMessage(cert.PublicKey, s.si.SignatureAlgorithm, s.digest, der, h.Sum(nil), s.si.Signature)
 	}
 	return verify(cert.PublicKey, s.si.SignatureAlgorithm, s.digest, signed, s.si.Signature)
+}
+
+// verifyMessage checks sig over msg, whose digest by h is hashed: as
+// verify does, but Ed25519 over msg itself, and RSASSA-PSS by the digest
+// its parameters name.
+func verifyMessage(pub crypto.PublicKey, alg pkix.AlgorithmIdentifier, h crypto.Hash, msg, hashed, sig []byte) error {
+	switch {
+	case alg.Algorithm.Equal(oidEd25519):
+		k, ok := pub.(ed25519.PublicKey)
+		if !ok {
+			return fmt.Errorf("%w: signature %v with a %T", ErrUnsupported, alg.Algorithm, pub)
+		}
+		if !ed25519.Verify(k, msg, sig) {
+			return ErrSignature
+		}
+		return nil
+	case alg.Algorithm.Equal(oidRSAPSS):
+		ph, err := pssHash(alg)
+		if err != nil {
+			return err
+		}
+		if ph != h {
+			d := ph.New()
+			d.Write(msg)
+			h, hashed = ph, d.Sum(nil)
+		}
+	}
+	return verify(pub, alg, h, hashed, sig)
+}
+
+// pssHash returns the digest the parameters of an RSASSA-PSS signature
+// name: SHA-1 where they name none (RFC 4055).
+func pssHash(alg pkix.AlgorithmIdentifier) (crypto.Hash, error) {
+	var p struct {
+		Hash    pkix.AlgorithmIdentifier `asn1:"optional,explicit,tag:0"`
+		MGF     pkix.AlgorithmIdentifier `asn1:"optional,explicit,tag:1"`
+		Salt    int                      `asn1:"optional,explicit,tag:2,default:20"`
+		Trailer int                      `asn1:"optional,explicit,tag:3,default:1"`
+	}
+	if len(alg.Parameters.FullBytes) > 0 && alg.Parameters.Tag != asn1.TagNull {
+		if _, err := asn1.Unmarshal(alg.Parameters.FullBytes, &p); err != nil {
+			return 0, fmt.Errorf("%w: RSASSA-PSS parameters: %v", ErrSyntax, err)
+		}
+	}
+	if p.Hash.Algorithm == nil {
+		return crypto.SHA1, nil
+	}
+	return hashOf(p.Hash.Algorithm)
 }
 
 // VerifyContent is Verify for signed data that carries its content.

@@ -2,6 +2,8 @@ package cera
 
 import (
 	"iter"
+	"slices"
+	"sync"
 
 	"github.com/timzifer/cera/internal/pdf"
 )
@@ -23,11 +25,70 @@ type StructTree struct {
 	// (/MarkInfo /Suspects), which it made by guessing at a layout. cera
 	// then orders the text of a page by its layout, not by the tree.
 	Suspects bool
+	// Marked says that the document says it is tagged (/MarkInfo
+	// /Marked): that its content is marked as the structure tree has it.
+	// A tree without it may still be read, as producers leave it out.
+	Marked bool
 	// Truncated says that the tree has more elements or levels than are
 	// read (docs/budgets.md), so that part of it is missing.
 	Truncated bool
 
 	ids map[string]*StructElem
+
+	pagesOnce sync.Once
+	pages     map[int][]*StructElem // the elements of each page, see OnPage
+}
+
+// All returns the elements of the tree depth first, each before those
+// below it.
+func (t *StructTree) All() iter.Seq[*StructElem] {
+	return func(yield func(*StructElem) bool) {
+		for _, e := range t.Elems {
+			if !e.all(yield) {
+				return
+			}
+		}
+	}
+}
+
+// OnPage returns the elements with content on page i, their own or that
+// of elements below them, in the order of All: the heading, paragraphs
+// and table rows of the page, and the table and the sections they are in.
+// An element without content is on the page it names (Page). The index
+// of the pages is made on first use; do not modify what it returns.
+func (t *StructTree) OnPage(i int) []*StructElem {
+	t.pagesOnce.Do(func() {
+		t.pages = map[int][]*StructElem{}
+		on := map[*StructElem][]int{}
+		var pagesOf func(e *StructElem) []int
+		pagesOf = func(e *StructElem) []int {
+			var ps []int
+			for _, k := range e.Kids {
+				switch {
+				case k.Elem != nil:
+					ps = append(ps, pagesOf(k.Elem)...)
+				case k.Page >= 0:
+					ps = append(ps, k.Page)
+				}
+			}
+			if len(ps) == 0 && e.Page >= 0 {
+				ps = append(ps, e.Page)
+			}
+			slices.Sort(ps)
+			ps = slices.Compact(ps)
+			on[e] = ps
+			return ps
+		}
+		for _, e := range t.Elems {
+			pagesOf(e)
+		}
+		for e := range t.All() {
+			for _, p := range on[e] {
+				t.pages[p] = append(t.pages[p], e)
+			}
+		}
+	})
+	return t.pages[i]
 }
 
 // ByID returns the element with the identifier id, as the Headers of a
@@ -116,6 +177,25 @@ func (e *StructElem) Attr() StructAttr {
 	return StructAttr{RowSpan: 1, ColSpan: 1, ListNumbering: "None"}
 }
 
+// All returns e and the elements below it depth first, each before those
+// below it.
+func (e *StructElem) All() iter.Seq[*StructElem] {
+	return func(yield func(*StructElem) bool) { e.all(yield) }
+}
+
+// all yields e and the elements below it, and reports whether to go on.
+func (e *StructElem) all(yield func(*StructElem) bool) bool {
+	if !yield(e) {
+		return false
+	}
+	for _, k := range e.Kids {
+		if k.Elem != nil && !k.Elem.all(yield) {
+			return false
+		}
+	}
+	return true
+}
+
 // Children returns the elements below e, without its content.
 func (e *StructElem) Children() iter.Seq[*StructElem] {
 	return func(yield func(*StructElem) bool) {
@@ -133,6 +213,8 @@ func (e *StructElem) Children() iter.Seq[*StructElem] {
 // The text of an element is that of its marked content: the characters of
 // the page's [PageText] with the identifier of a kid, in the order of the
 // kids, unless the element or one above it has an ActualText.
+// [Document.StructText] reads it, and [Document.Table] lays out a table
+// as a grid.
 func (d *Document) Structure() *StructTree {
 	d.structTreeOnce.Do(func() {
 		defer func() {
@@ -156,6 +238,7 @@ func (d *Document) readStructure() *StructTree {
 	}
 	t := &StructTree{
 		Suspects: d.boolean(d.dict(cat.Get("MarkInfo")).Get("Suspects")),
+		Marked:   d.boolean(d.dict(cat.Get("MarkInfo")).Get("Marked")),
 		ids:      map[string]*StructElem{},
 	}
 	w := &structWalk{d: d, tree: t, roleMap: d.dict(root.Get("RoleMap")), classMap: d.dict(root.Get("ClassMap")),

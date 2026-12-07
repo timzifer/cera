@@ -162,7 +162,12 @@ func (t *PageText) String() string {
 // spaceBefore reports whether a word space stands between Chars[i-1] and
 // Chars[i] of one line: a gap of more than 0.15 em without a space glyph.
 func (t *PageText) spaceBefore(i int) bool {
-	prev, c := &t.Chars[i-1], &t.Chars[i]
+	return spaceBetween(&t.Chars[i-1], &t.Chars[i])
+}
+
+// spaceBetween reports whether a word space stands between prev and c,
+// which follow each other on one line.
+func spaceBetween(prev, c *TextChar) bool {
 	if isSpace(prev.Text) || isSpace(c.Text) {
 		return false
 	}

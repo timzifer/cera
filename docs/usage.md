@@ -510,9 +510,53 @@ and annotations. `Title`, `Alt`, `ActualText`, `Expansion` and `Lang` are
 those of the element, the language inherited from above; `Attr()` has the
 attributes of tables and lists (`RowSpan`, `ColSpan`, `Headers`, `Scope`,
 `Summary`, `ListNumbering`) and the `BBox` of a figure, and
-`tree.ByID(id)` finds the header cell a cell names. `tree.Suspects` says
-that the producer guessed the tree from a layout. Other attributes, and
-content marked inside form XObjects, are not read.
+`tree.ByID(id)` finds the header cell a cell names. `tree.Marked` says
+that the document calls itself tagged (`/MarkInfo /Marked`),
+`tree.Suspects` that the producer guessed the tree from a layout. Other
+attributes, and content marked inside form XObjects, are not read.
+
+`tree.All()` walks every element depth first, `e.All()` those from `e`
+down, and `tree.OnPage(i)` lists the elements with content on a page —
+the paragraphs and table rows of the page, and the table and sections
+they are in — from an index made once.
+
+The text of an element is that of its marked content, or its
+`ActualText`. `Document.StructText` reads it, `Document.StructChars` its
+characters with their boxes and pages; the text of the pages used last
+is kept, so the cells of a table do not lay out their page each time.
+`Document.Table` lays out a table as a grid:
+
+```go
+for e := range tree.All() {
+	if e.Role != "Table" {
+		continue
+	}
+	t, err := doc.Table(ctx, e)
+	if err != nil {
+		return err
+	}
+	for r, row := range t.Rows { // THead, TBody, TFoot in the order of the tree
+		var cells []string
+		for c, cell := range row.Cells { // t.Cols slots
+			if cell.Spanned(r, c) {
+				// covered by the cell at cell.Row, cell.Col (RowSpan, ColSpan)
+			}
+			cells = append(cells, cell.Text)
+		}
+		fmt.Println(row.Page, row.Header, strings.Join(cells, " | "))
+	}
+}
+```
+
+A cell that spans rows or columns is in every slot it covers, so that a
+row continued from the one above has all its columns. `row.Header` and
+`t.HeaderRows` tell header rows from the body — a `SPEC` spanning
+`MIN | TYP | MAX` makes two —, `cell.Header` header cells, and
+`t.HeadersOf(r, c)` the header cells of a slot: those it names, or the
+headers above it and left of it by their `Scope`. Rows of a table that
+runs over pages have the page each is on, and their `BBox` when they
+have one. What a table means — units, minimum and maximum columns — is
+left to the reader.
 
 ## Metadata
 
@@ -544,17 +588,35 @@ for _, s := range doc.Signatures() {
 	case st.Changes.Any():     // signed, then filled in, signed again or annotated: st.Changes
 	}
 	// s.Signer, s.Time (st.Timestamped: from a timestamp token), s.Reason,
-	// s.Certification; st.Trusted and st.TrustError for the chain
+	// s.Certification; st.Trusted and st.TrustError for the chain,
+	// st.TimestamperTrusted for the timestamp authority's;
+	// st.Revocation.Status: none, good, revoked or unknown
 }
 ```
 
 `Intact` is the cryptography: the digest of the bytes the signature covers
 and the signature of the certificate's key (signed data of
 `adbe.pkcs7.detached`, `ETSI.CAdES.detached` and `adbe.pkcs7.sha1`, bare
-`adbe.x509.rsa_sha1`, document timestamps `ETSI.RFC3161`; RSA and ECDSA).
+`adbe.x509.rsa_sha1`, document timestamps `ETSI.RFC3161`; RSA by PKCS #1
+v1.5 and RSASSA-PSS, ECDSA, and Ed25519 over signed attributes).
 `Changes` compares the document as signed with the document as it is.
-Trust is against the roots the caller gives: cera has no trust list, and
-does not check revocation.
+Trust is against the roots the caller gives: cera has no trust list.
+
+Revocation is checked against the validation data at hand: the document
+security store (`/DSS`, the signature's `/VRI` entry and the rest), what
+the signature archives with it (`adbe-revocationInfoArchival`, the CRLs
+of the signed data) and what the caller fetched
+(`VerifyOptions.Validation`). cera reaches no responder. `st.Revocation`
+says what that data says of the signer's certificate at the time checked
+— the timestamp's time for a timestamped signature —, and
+`st.TimestamperRevocation` of the timestamp authority's: `Good`,
+`Revoked` (at or before that time; `RevokedAt`, `Reason`), `Unknown`
+(data of its issuer, but none current then, from after the certificate
+expired, an OCSP "unknown", or signed by someone else than its issuer or
+a responder it delegated to), or `None`. `Source` and `Origin` say which
+data it was. The certificates of the store and of the options also serve
+as intermediates for the chains. Only the signer's and the authority's
+certificates are checked, not those between them and a root.
 
 `Editor.Sign` signs: it writes the document with an update that holds
 the changes of the editor and a signature over all of it, so that the
@@ -581,7 +643,9 @@ err := e.Sign(out, cera.SignOptions{
 ```
 
 The signature is a PAdES baseline signature (B-B, `ETSI.CAdES.detached`)
-with SHA-256, by an RSA or an ECDSA key, which is asked once. It has no
+with SHA-256, by an RSA or an ECDSA key, which is asked once; an RSA key
+signs by RSASSA-PSS with `PSS: true`, and an Ed25519 key signs the signed
+attributes themselves, the document digested with SHA-512 (RFC 8419). It has no
 timestamp and no validation data: its time is the signer's word.
 `Certify: 2` makes the author's certification instead, which says what
 may change afterwards — 1 nothing, 2 filling in forms and signing, 3 also
@@ -759,7 +823,15 @@ err = e.Save(out)             // never Update: that would keep the bytes
 In the areas, the glyphs leave their strings (the rest of each line
 stays where it was), paths that lie in them are left out and paths that
 reach into them are clipped, images are decoded, emptied there and
-encoded again, inline images are left out; form XObjects are rewritten
+encoded again, inline images are left out. An image keeps its colour
+space and bits per component — CMYK, ICC-based, indexed, separations,
+one-bit scans — where its samples are stored plainly or with
+`DCTDecode`, `CCITTFaxDecode` or `JBIG2Decode`: they are written with
+`FlateDecode`, and the emptied samples are masked by the image's soft
+mask, explicit mask or colour key, or by a stencil mask made for them,
+so that a page without transparency stays without. Its XMP, alternate
+images and OPI proxy go. Other images (`JPXDecode`, unreadable data)
+are written in RGB with alpha; form XObjects are rewritten
 as the page is, each use a copy, and hidden layers like shown ones.
 Annotations, links and fields that reach into an area go, as do
 `/ActualText`, `/Alt` and `/E` of the marked content and the structure

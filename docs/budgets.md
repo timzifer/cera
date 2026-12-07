@@ -42,12 +42,16 @@ A test keeps this table in step with the code.
 | `maxAttachments` | 4 Ki | – | embedded files listed by Document.Attachments, and nodes of their name tree; further ones are left out |
 | `maxAttachmentBytes` | 256 Mi | – | decoded bytes of an embedded file; Attachment.Open returns ErrAttachmentTooLarge for more |
 | `maxSignatureBytes` | 16 Mi | – | bytes of the data of a signature (/Contents); a larger one is not checked |
+| `maxValidationItems` | 4 Ki | – | certificates, OCSP responses or CRLs read from one list of the document security store (/DSS, /VRI) by Signature.Verify; further ones are not read |
 | `maxCompareNodes` | 1 Mi | – | objects compared to tell what was appended after a signature; past it the changes count as Other |
 | `maxLabelDepth` | 16 | – | levels of the number tree of page labels; deeper nodes are not read |
 | `maxLabelNodes` | 64 Ki | – | nodes of the number tree of page labels; further ones are not read |
 | `maxPrintRanges` | 1 Ki | – | page ranges of /PrintPageRange in ViewSettings; further ones are left out |
 | `maxStructNodes` | 2 Mi | – | elements, content items and attribute objects of the structure tree, read for Document.Structure and for the reading order of text; further ones are not read (StructTree.Truncated) |
 | `maxStructDepth` | 128 | – | levels of the structure tree in Document.Structure, and types a role map leads through; deeper elements are not read (StructTree.Truncated) |
+| `maxStructPages` | 8 | – | pages whose text Document.StructText, StructChars and Table keep, the most recently used; a page further back is laid out again |
+| `maxTableCols` | 1 Ki | – | columns of a table in Document.Table; cells beyond are left out (StructTable.Truncated) |
+| `maxTableSlots` | 4 Mi | – | rows times columns of a table in Document.Table; cells beyond are left out (StructTable.Truncated) |
 | `maxFormDataBytes` | 64 Mi | – | bytes of the FDF or XFDF data FormState.ImportFDF and ImportXFDF read; more is an error |
 | `maxFormDataFields` | 64 Ki | – | fields with a value read from FDF or XFDF data; further ones are left out |
 | `content.MaxNesting` | 32 | – | arrays and dictionaries nested in one operand (Stats.Errors) |

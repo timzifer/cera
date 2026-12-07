@@ -124,6 +124,7 @@ jobs:
           - { name: FuzzFormData, pkg: . }
           - { name: FuzzScan, pkg: ./internal/content }
           - { name: FuzzParse, pkg: ./internal/cmap }
+          - { name: FuzzSignedData, pkg: ./internal/cms }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
