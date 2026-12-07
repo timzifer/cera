@@ -510,9 +510,53 @@ and annotations. `Title`, `Alt`, `ActualText`, `Expansion` and `Lang` are
 those of the element, the language inherited from above; `Attr()` has the
 attributes of tables and lists (`RowSpan`, `ColSpan`, `Headers`, `Scope`,
 `Summary`, `ListNumbering`) and the `BBox` of a figure, and
-`tree.ByID(id)` finds the header cell a cell names. `tree.Suspects` says
-that the producer guessed the tree from a layout. Other attributes, and
-content marked inside form XObjects, are not read.
+`tree.ByID(id)` finds the header cell a cell names. `tree.Marked` says
+that the document calls itself tagged (`/MarkInfo /Marked`),
+`tree.Suspects` that the producer guessed the tree from a layout. Other
+attributes, and content marked inside form XObjects, are not read.
+
+`tree.All()` walks every element depth first, `e.All()` those from `e`
+down, and `tree.OnPage(i)` lists the elements with content on a page —
+the paragraphs and table rows of the page, and the table and sections
+they are in — from an index made once.
+
+The text of an element is that of its marked content, or its
+`ActualText`. `Document.StructText` reads it, `Document.StructChars` its
+characters with their boxes and pages; the text of the pages used last
+is kept, so the cells of a table do not lay out their page each time.
+`Document.Table` lays out a table as a grid:
+
+```go
+for e := range tree.All() {
+	if e.Role != "Table" {
+		continue
+	}
+	t, err := doc.Table(ctx, e)
+	if err != nil {
+		return err
+	}
+	for r, row := range t.Rows { // THead, TBody, TFoot in the order of the tree
+		var cells []string
+		for c, cell := range row.Cells { // t.Cols slots
+			if cell.Spanned(r, c) {
+				// covered by the cell at cell.Row, cell.Col (RowSpan, ColSpan)
+			}
+			cells = append(cells, cell.Text)
+		}
+		fmt.Println(row.Page, row.Header, strings.Join(cells, " | "))
+	}
+}
+```
+
+A cell that spans rows or columns is in every slot it covers, so that a
+row continued from the one above has all its columns. `row.Header` and
+`t.HeaderRows` tell header rows from the body — a `SPEC` spanning
+`MIN | TYP | MAX` makes two —, `cell.Header` header cells, and
+`t.HeadersOf(r, c)` the header cells of a slot: those it names, or the
+headers above it and left of it by their `Scope`. Rows of a table that
+runs over pages have the page each is on, and their `BBox` when they
+have one. What a table means — units, minimum and maximum columns — is
+left to the reader.
 
 ## Metadata
 

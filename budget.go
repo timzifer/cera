@@ -56,6 +56,9 @@ const (
 	maxPrintRanges    = 1 << 10  // page ranges of /PrintPageRange
 	maxStructNodes    = 1 << 21  // elements and content of the structure tree
 	maxStructDepth    = 128      // levels of the structure tree
+	maxStructPages    = 8        // pages whose text is kept for the text of structure elements
+	maxTableCols      = 1 << 10  // columns of a table of the structure tree
+	maxTableSlots     = 1 << 22  // rows times columns of a table of the structure tree
 	maxFormDataBytes  = 64 << 20 // bytes of an FDF or XFDF file
 	maxFormDataFields = 1 << 16  // fields of an FDF or XFDF file
 )
@@ -126,6 +129,9 @@ var budgets = []budget{
 	{"maxPrintRanges", maxPrintRanges, "", "page ranges of /PrintPageRange in ViewSettings; further ones are left out"},
 	{"maxStructNodes", maxStructNodes, "", "elements, content items and attribute objects of the structure tree, read for Document.Structure and for the reading order of text; further ones are not read (StructTree.Truncated)"},
 	{"maxStructDepth", maxStructDepth, "", "levels of the structure tree in Document.Structure, and types a role map leads through; deeper elements are not read (StructTree.Truncated)"},
+	{"maxStructPages", maxStructPages, "", "pages whose text Document.StructText, StructChars and Table keep, the most recently used; a page further back is laid out again"},
+	{"maxTableCols", maxTableCols, "", "columns of a table in Document.Table; cells beyond are left out (StructTable.Truncated)"},
+	{"maxTableSlots", maxTableSlots, "", "rows times columns of a table in Document.Table; cells beyond are left out (StructTable.Truncated)"},
 	{"maxFormDataBytes", maxFormDataBytes, "", "bytes of the FDF or XFDF data FormState.ImportFDF and ImportXFDF read; more is an error"},
 	{"maxFormDataFields", maxFormDataFields, "", "fields with a value read from FDF or XFDF data; further ones are left out"},
 	{"content.MaxNesting", content.MaxNesting, "", "arrays and dictionaries nested in one operand (Stats.Errors)"},

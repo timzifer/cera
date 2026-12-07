@@ -71,6 +71,10 @@ type docShared struct {
 
 	structTreeOnce sync.Once
 	structTree     *StructTree // the structure tree, read on first use
+	// The text of the pages last read for the text of structure
+	// elements, most recent last; under structTextMu.
+	structTextMu    sync.Mutex
+	structTextPages []*structPage
 
 	// CMYK profiles by profile object — a nil space for one that is not
 	// used, with the key it is counted under — and their tables, at most
