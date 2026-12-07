@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -387,5 +388,63 @@ func TestSignOdd(t *testing.T) {
 	p, _ := editOpen(t, signWith(t, doc.Edit(), src, signOptions(ada))).Page(0)
 	if text, err := p.Text(context.Background()); err != nil || text.String() != "Hello" {
 		t.Errorf("text of the signed page: %v, %v", text, err)
+	}
+}
+
+// TestSignKeys signs with an Ed25519 key and with an RSA key by
+// RSASSA-PSS, timestamped by an authority with an Ed25519 key.
+func TestSignKeys(t *testing.T) {
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tsaKey, _ := ed25519.GenerateKey(rand.Reader)
+	tsa := newSigner(t, "Time Authority", tsaKey)
+	src := viewFile()
+	for _, c := range []struct {
+		name string
+		s    testSigner
+		pss  bool
+		hash crypto.Hash
+	}{
+		{"Ed25519", newSigner(t, "Ada Ed", edKey), false, crypto.SHA512},
+		{"RSASSA-PSS", newSigner(t, "Ada PSS", rsaKey), true, crypto.SHA256},
+		{"RSA PKCS #1", newSigner(t, "Ada RSA", rsaKey), false, crypto.SHA256},
+	} {
+		opt := signOptions(c.s)
+		opt.PSS = c.pss
+		opt.Timestamp = testAuthority(tsa, false)
+		signed := signWith(t, editOpen(t, src).Edit(), src, opt)
+		s, st := intact(t, editOpen(t, signed), 0, c.s)
+		sd, err := s.signed()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sd.Hash() != c.hash || !st.Timestamped || !st.Timestamper.Equal(tsa.cert) {
+			t.Errorf("%s: digest %v, timestamped %v", c.name, sd.Hash(), st.Timestamped)
+		}
+		// A byte of what it covers changed: the signature no longer holds.
+		bad := bytes.Clone(signed)
+		bad[len(src)-20] ^= 1
+		if st, err := editOpen(t, bad).Signatures()[0].Verify(VerifyOptions{}); err != nil || st.Intact {
+			t.Errorf("%s: a changed file: %+v, %v", c.name, st, err)
+		}
+	}
+
+	// PSS is for RSA keys, and the certificate must be the key's.
+	ec := ecSigner(t, "EC")
+	opt := signOptions(ec)
+	opt.PSS = true
+	if err := editOpen(t, src).Edit().Sign(&bytes.Buffer{}, opt); err == nil {
+		t.Error("PSS with an ECDSA key")
+	}
+	opt = signOptions(newSigner(t, "Ed", edKey))
+	opt.Certificate = ec.cert
+	if err := editOpen(t, src).Edit().Sign(&bytes.Buffer{}, opt); err == nil {
+		t.Error("an Ed25519 key with another certificate")
 	}
 }
