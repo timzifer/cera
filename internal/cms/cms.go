@@ -126,6 +126,11 @@ type SignedData struct {
 	// Timestamp is the timestamp token over the signature, if it has one
 	// (the signature-time-stamp attribute); see Timestamp.
 	TimestampToken []byte
+	// CRLs and OCSPs are the revocation data the signer archived with the
+	// signature (the signed attribute adbe-revocationInfoArchival) and
+	// the CRLs the signed data carries: DER CertificateLists and OCSP
+	// responses.
+	CRLs, OCSPs [][]byte
 
 	si     signerInfo
 	digest crypto.Hash
@@ -173,12 +178,26 @@ func Parse(der []byte) (*SignedData, error) {
 		}
 	}
 	out.Signer = out.findSigner()
+	for rest := sd.CRLs.Bytes; len(rest) > 0; {
+		var raw asn1.RawValue
+		var err error
+		if rest, err = asn1.Unmarshal(rest, &raw); err != nil {
+			break
+		}
+		if raw.Class == asn1.ClassUniversal { // not an other revocation format
+			out.CRLs = append(out.CRLs, raw.FullBytes)
+		}
+	}
 	for _, a := range attributes(out.si.SignedAttrs.Bytes) {
-		if a.Type.Equal(oidSigningTime) {
+		switch {
+		case a.Type.Equal(oidSigningTime):
 			var t time.Time
 			if _, err := asn1.Unmarshal(a.Values.Bytes, &t); err == nil {
 				out.SigningTime = t
 			}
+		case a.Type.Equal(oidRevocationArchive):
+			crls, ocsps := revocationArchive(a.Values.Bytes)
+			out.CRLs, out.OCSPs = append(out.CRLs, crls...), append(out.OCSPs, ocsps...)
 		}
 	}
 	for _, a := range attributes(out.si.UnsignedAttrs.Bytes) {

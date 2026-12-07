@@ -17,7 +17,7 @@ import (
 )
 
 // selfSigned makes a certificate for name, signed by itself.
-func selfSigned(t *testing.T, name string, key crypto.Signer) *x509.Certificate {
+func selfSigned(t testing.TB, name string, key crypto.Signer) *x509.Certificate {
 	t.Helper()
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(42),
