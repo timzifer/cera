@@ -290,7 +290,8 @@ over it stay valid (`Update`).
   keeping what else the packet holds
 - `Editor.Redact` and `ApplyRedactions`: content taken out of pages for
   good — glyphs out of their strings, paths left out or cut out of the
-  areas, images re-encoded without the samples, forms rewritten per use,
+  areas, images re-encoded without the samples in their own colour
+  space and depth (masked, not transparent), forms rewritten per use,
   annotations, fields and the text that stood for the content in marked
   content and the structure tree — failing closed, written as a new file;
   the overlay text of redaction annotations written over their areas

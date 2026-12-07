@@ -32,7 +32,9 @@ import (
 //     (redactcut.go), a clip that lies in an area becomes an empty one;
 //   - images: one that lies in an area is left out; of one that reaches
 //     into an area the samples are decoded, emptied there, and encoded
-//     again; an inline image that meets an area is left out;
+//     again — in the image's own colour space and depth, with a mask
+//     that leaves them unpainted (redactimage.go), or else in RGB with
+//     alpha; an inline image that meets an area is left out;
 //   - shadings painted by sh are clipped to what is outside;
 //   - form XObjects are rewritten like the page, each use a copy of its
 //     own, so that other pages and other uses keep theirs.
@@ -977,8 +979,9 @@ func (r *redactor) form(in *interp, sc *content.Scanner, fr, child *redFrame) pd
 }
 
 // image returns the image the operation drew with its samples in the areas
-// emptied: decoded as cera draws it and encoded anew, in RGB with its
-// alpha. It reports false for an image it cannot write so, which is then
+// emptied: in its own colour space where its samples can be read so
+// (redactor.nativeImage), else decoded as cera draws it and encoded anew,
+// in RGB with its alpha. It reports false for an image it cannot write so, which is then
 // left out: a stencil, which takes its colour from where it is drawn, and
 // one that does not decode.
 func (r *redactor) image(in *interp, sc *content.Scanner, fr *redFrame) (pdf.Object, bool) {
@@ -988,13 +991,16 @@ func (r *redactor) image(in *interp, sc *content.Scanner, fr *redFrame) (pdf.Obj
 	if !ok {
 		return pdf.Null, false
 	}
+	inv, ok := fr.ctm.Invert()
+	if !ok {
+		return pdf.Null, false
+	}
+	if o, ok := r.nativeImage(s, fr.res, inv); ok {
+		return o, true
+	}
 	res := r.doc.image(ref, s, fr.res)
 	img := res.img
 	if img == nil || img.Stencil || img.W <= 0 || img.H <= 0 {
-		return pdf.Null, false
-	}
-	inv, ok := fr.ctm.Invert()
-	if !ok {
 		return pdf.Null, false
 	}
 	src := img.RGBA()
@@ -1010,25 +1016,8 @@ func (r *redactor) image(in *interp, sc *content.Scanner, fr *redFrame) (pdf.Obj
 		dst.Pix[i+2] = uint8(min(uint32(src.Pix[i+2])*255/a, 255))
 		dst.Pix[i+3] = uint8(a)
 	}
-	// The areas in samples: the unit square of the image has its first
-	// row at the top.
-	w, h := float64(img.W), float64(img.H)
-	toSamples := Matrix{w, 0, 0, -h, 0, h}
-	for _, a := range r.areas {
-		q := a.Transform(inv).Transform(toSamples)
-		b := q.Bounds()
-		// A sample goes when the area reaches into it.
-		x0, y0 := max(int(math.Floor(b.X0))-1, 0), max(int(math.Floor(b.Y0))-1, 0)
-		x1, y1 := min(int(math.Ceil(b.X1))+1, img.W), min(int(math.Ceil(b.Y1))+1, img.H)
-		for y := y0; y < y1; y++ {
-			for x := x0; x < x1; x++ {
-				px := QuadOf(Rect{float64(x), float64(y), float64(x + 1), float64(y + 1)})
-				if quadsMeet(px, q) {
-					copy(dst.Pix[dst.PixOffset(x, y):][:4], []byte{0, 0, 0, 0})
-				}
-			}
-		}
-	}
+	// A sample goes when an area reaches into it.
+	r.emptied(inv, img.W, img.H, func(x, y int) { copy(dst.Pix[dst.PixOffset(x, y):][:4], []byte{0, 0, 0, 0}) })
 	ci := NewCanvasImage(dst)
 	if ci == nil {
 		return pdf.Null, false

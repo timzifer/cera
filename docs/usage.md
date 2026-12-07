@@ -820,7 +820,15 @@ err = e.Save(out)             // never Update: that would keep the bytes
 In the areas, the glyphs leave their strings (the rest of each line
 stays where it was), paths that lie in them are left out and paths that
 reach into them are clipped, images are decoded, emptied there and
-encoded again, inline images are left out; form XObjects are rewritten
+encoded again, inline images are left out. An image keeps its colour
+space and bits per component — CMYK, ICC-based, indexed, separations,
+one-bit scans — where its samples are stored plainly or with
+`DCTDecode`, `CCITTFaxDecode` or `JBIG2Decode`: they are written with
+`FlateDecode`, and the emptied samples are masked by the image's soft
+mask, explicit mask or colour key, or by a stencil mask made for them,
+so that a page without transparency stays without. Its XMP, alternate
+images and OPI proxy go. Other images (`JPXDecode`, unreadable data)
+are written in RGB with alpha; form XObjects are rewritten
 as the page is, each use a copy, and hidden layers like shown ones.
 Annotations, links and fields that reach into an area go, as do
 `/ActualText`, `/Alt` and `/E` of the marked content and the structure
