@@ -9,8 +9,8 @@ require (
 )
 
 require (
-	github.com/andybalholm/brotli v1.2.6 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	github.com/andybalholm/brotli v1.3.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )
 
 replace github.com/timzifer/cera => ../
