@@ -166,7 +166,13 @@ displayed page:
 - `Document.Structure`: the structure tree of a tagged document — types
   and their roles (`/RoleMap`, namespaces), titles, `/Alt`, `/ActualText`,
   `/Lang`, marked content and annotations in reading order, the
-  attributes of tables and lists
+  attributes of tables and lists; `/MarkInfo /Marked`; a walk over all
+  elements and the elements of a page
+- `Document.StructText` and `StructChars`: the text of a structure
+  element and its characters, `ActualText` above them; `Document.Table`:
+  a tagged table as a grid of rows and columns, spanned cells in every
+  slot they cover, header rows and cells, the headers of a cell, the page
+  and box of each row
   (`/OpenAction`, `/PageMode`, `/PageLayout`, `/ViewerPreferences`)
 
 ### The document
