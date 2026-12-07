@@ -150,6 +150,7 @@ jobs:
           - { name: FuzzText, pkg: . }
           - { name: FuzzFormData, pkg: . }
           - { name: FuzzExtract, pkg: ./pdfedit }
+          - { name: FuzzSignedData, pkg: ./internal/cms }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

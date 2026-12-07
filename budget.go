@@ -37,30 +37,31 @@ const (
 // not fit is ignored like other damage (Stats.Errors or the key of the
 // feature that does not read).
 const (
-	maxComps          = 32 // components of a colour (DeviceN allows 32)
-	maxFunctionDepth  = 8  // stitching functions naming functions
-	maxPSStack        = 100
-	maxLayerDepth     = 16       // /Order nesting and /VE expressions
-	maxFieldDepth     = 32       // the AcroForm field tree
-	maxInfoEntries    = 256      // entries of /Info beyond the standard ones
-	maxInfoString     = 64 << 10 // bytes of one decoded /Info string
-	maxXMPBytes       = 16 << 20 // bytes of the decoded XMP metadata stream
-	maxOutlineDepth   = 32       // levels of the document outline
-	maxOutlineItems   = 1 << 16  // entries of the document outline
-	maxActions        = 16       // actions chained to that of a link, and targets of a /GoToE
-	maxAttachments    = 1 << 12  // embedded files listed for a document
-	maxSignatureBytes = 16 << 20 // bytes of the data of a signature
-	maxCompareNodes   = 1 << 20  // objects compared to tell what changed after a signature
-	maxLabelDepth     = 16       // levels of the number tree of page labels
-	maxLabelNodes     = 1 << 16  // nodes of the number tree of page labels
-	maxPrintRanges    = 1 << 10  // page ranges of /PrintPageRange
-	maxStructNodes    = 1 << 21  // elements and content of the structure tree
-	maxStructDepth    = 128      // levels of the structure tree
-	maxStructPages    = 8        // pages whose text is kept for the text of structure elements
-	maxTableCols      = 1 << 10  // columns of a table of the structure tree
-	maxTableSlots     = 1 << 22  // rows times columns of a table of the structure tree
-	maxFormDataBytes  = 64 << 20 // bytes of an FDF or XFDF file
-	maxFormDataFields = 1 << 16  // fields of an FDF or XFDF file
+	maxComps           = 32 // components of a colour (DeviceN allows 32)
+	maxFunctionDepth   = 8  // stitching functions naming functions
+	maxPSStack         = 100
+	maxLayerDepth      = 16       // /Order nesting and /VE expressions
+	maxFieldDepth      = 32       // the AcroForm field tree
+	maxInfoEntries     = 256      // entries of /Info beyond the standard ones
+	maxInfoString      = 64 << 10 // bytes of one decoded /Info string
+	maxXMPBytes        = 16 << 20 // bytes of the decoded XMP metadata stream
+	maxOutlineDepth    = 32       // levels of the document outline
+	maxOutlineItems    = 1 << 16  // entries of the document outline
+	maxActions         = 16       // actions chained to that of a link, and targets of a /GoToE
+	maxAttachments     = 1 << 12  // embedded files listed for a document
+	maxSignatureBytes  = 16 << 20 // bytes of the data of a signature
+	maxValidationItems = 1 << 12  // certificates, OCSP responses or CRLs read from one list of the document security store
+	maxCompareNodes    = 1 << 20  // objects compared to tell what changed after a signature
+	maxLabelDepth      = 16       // levels of the number tree of page labels
+	maxLabelNodes      = 1 << 16  // nodes of the number tree of page labels
+	maxPrintRanges     = 1 << 10  // page ranges of /PrintPageRange
+	maxStructNodes     = 1 << 21  // elements and content of the structure tree
+	maxStructDepth     = 128      // levels of the structure tree
+	maxStructPages     = 8        // pages whose text is kept for the text of structure elements
+	maxTableCols       = 1 << 10  // columns of a table of the structure tree
+	maxTableSlots      = 1 << 22  // rows times columns of a table of the structure tree
+	maxFormDataBytes   = 64 << 20 // bytes of an FDF or XFDF file
+	maxFormDataFields  = 1 << 16  // fields of an FDF or XFDF file
 )
 
 // Caches bound memory kept for reuse; past them entries are dropped and
@@ -123,6 +124,7 @@ var budgets = []budget{
 	{"maxAttachments", maxAttachments, "", "embedded files listed by Document.Attachments, and nodes of their name tree; further ones are left out"},
 	{"maxAttachmentBytes", maxAttachmentBytes, "", "decoded bytes of an embedded file; Attachment.Open returns ErrAttachmentTooLarge for more"},
 	{"maxSignatureBytes", maxSignatureBytes, "", "bytes of the data of a signature (/Contents); a larger one is not checked"},
+	{"maxValidationItems", maxValidationItems, "", "certificates, OCSP responses or CRLs read from one list of the document security store (/DSS, /VRI) by Signature.Verify; further ones are not read"},
 	{"maxCompareNodes", maxCompareNodes, "", "objects compared to tell what was appended after a signature; past it the changes count as Other"},
 	{"maxLabelDepth", maxLabelDepth, "", "levels of the number tree of page labels; deeper nodes are not read"},
 	{"maxLabelNodes", maxLabelNodes, "", "nodes of the number tree of page labels; further ones are not read"},

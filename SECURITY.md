@@ -61,7 +61,8 @@ Fixes go into the latest release; older tags are not patched.
   and form submissions are reported to the caller, who decides. cera
   runs and follows none of them.
 - The trust a caller puts into a certificate: `Verify` checks the chain
-  against the roots it is given and no revocation.
+  against the roots it is given, and revocation only by the validation
+  data the document carries or the caller passes; it fetches none.
 
 ## How it is tested
 

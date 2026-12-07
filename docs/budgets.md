@@ -42,6 +42,7 @@ A test keeps this table in step with the code.
 | `maxAttachments` | 4 Ki | – | embedded files listed by Document.Attachments, and nodes of their name tree; further ones are left out |
 | `maxAttachmentBytes` | 256 Mi | – | decoded bytes of an embedded file; Attachment.Open returns ErrAttachmentTooLarge for more |
 | `maxSignatureBytes` | 16 Mi | – | bytes of the data of a signature (/Contents); a larger one is not checked |
+| `maxValidationItems` | 4 Ki | – | certificates, OCSP responses or CRLs read from one list of the document security store (/DSS, /VRI) by Signature.Verify; further ones are not read |
 | `maxCompareNodes` | 1 Mi | – | objects compared to tell what was appended after a signature; past it the changes count as Other |
 | `maxLabelDepth` | 16 | – | levels of the number tree of page labels; deeper nodes are not read |
 | `maxLabelNodes` | 64 Ki | – | nodes of the number tree of page labels; further ones are not read |

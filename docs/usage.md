@@ -588,7 +588,9 @@ for _, s := range doc.Signatures() {
 	case st.Changes.Any():     // signed, then filled in, signed again or annotated: st.Changes
 	}
 	// s.Signer, s.Time (st.Timestamped: from a timestamp token), s.Reason,
-	// s.Certification; st.Trusted and st.TrustError for the chain
+	// s.Certification; st.Trusted and st.TrustError for the chain,
+	// st.TimestamperTrusted for the timestamp authority's;
+	// st.Revocation.Status: none, good, revoked or unknown
 }
 ```
 
@@ -597,8 +599,23 @@ and the signature of the certificate's key (signed data of
 `adbe.pkcs7.detached`, `ETSI.CAdES.detached` and `adbe.pkcs7.sha1`, bare
 `adbe.x509.rsa_sha1`, document timestamps `ETSI.RFC3161`; RSA and ECDSA).
 `Changes` compares the document as signed with the document as it is.
-Trust is against the roots the caller gives: cera has no trust list, and
-does not check revocation.
+Trust is against the roots the caller gives: cera has no trust list.
+
+Revocation is checked against the validation data at hand: the document
+security store (`/DSS`, the signature's `/VRI` entry and the rest), what
+the signature archives with it (`adbe-revocationInfoArchival`, the CRLs
+of the signed data) and what the caller fetched
+(`VerifyOptions.Validation`). cera reaches no responder. `st.Revocation`
+says what that data says of the signer's certificate at the time checked
+— the timestamp's time for a timestamped signature —, and
+`st.TimestamperRevocation` of the timestamp authority's: `Good`,
+`Revoked` (at or before that time; `RevokedAt`, `Reason`), `Unknown`
+(data of its issuer, but none current then, from after the certificate
+expired, an OCSP "unknown", or signed by someone else than its issuer or
+a responder it delegated to), or `None`. `Source` and `Origin` say which
+data it was. The certificates of the store and of the options also serve
+as intermediates for the chains. Only the signer's and the authority's
+certificates are checked, not those between them and a root.
 
 `Editor.Sign` signs: it writes the document with an update that holds
 the changes of the editor and a signature over all of it, so that the

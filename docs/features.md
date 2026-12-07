@@ -238,8 +238,10 @@ displayed page:
 
 - `Document.Signatures` and `Signature.Verify`: integrity (CMS signed
   data, RSA and ECDSA, timestamp tokens), what was appended after a
-  signature and whether certification and field locks allow it, and the
-  certificate chain against roots the caller gives
+  signature and whether certification and field locks allow it, the
+  certificate chains of signer and timestamp authority against roots
+  the caller gives, and revocation by the OCSP responses and CRLs of the
+  document security store, the signature and the caller
 - `Editor.Sign`: approval and certification signatures (PAdES B-B,
   `ETSI.CAdES.detached`) by an RSA or ECDSA key behind `crypto.Signer`,
   in a field of the form or a new one, invisible or with an appearance
@@ -396,7 +398,7 @@ Not counted, because no page is drawn differently for it:
 | scripts | JavaScript is never run: of form fields (but for Acrobat's form functions, see Forms), of links, bookmarks and buttons | the action is reported by its type (`LinkTarget.Action`, `WidgetAction`) |
 | forms | XFA | the AcroForm the file has beside it (`xfa`) |
 | text | text whose font says neither what its codes stand for nor has a known encoding | the characters with their boxes and codes, `Text` empty |
-| signatures | revocation when verifying (OCSP, CRLs, also those of `/DSS`); EdDSA and RSASSA-PSS keys when signing | integrity, what was appended, and the chain against the caller's roots |
+| signatures | fetching OCSP responses and CRLs when verifying; revocation of the certificates between signer and root; EdDSA and RSASSA-PSS keys when signing | integrity, what was appended, the chain against the caller's roots, and revocation by the data the document and the caller have |
 | encryption | public-key security handlers, AES-GCM (#161) | the file does not open |
 | output | pages in another RGB than sRGB (#210); overprint per colorant (#155), also in `RenderCMYK`; spot colours as separations of their own | sRGB, grey or the document's CMYK; overprint simulated on request in sRGB |
 | tagged PDF | structure for what the editor adds (drawings, new pages, fields, annotations): it comes untagged | the structure tree of a document is read and kept; imported pages bring theirs on request |
