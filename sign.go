@@ -5,8 +5,8 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
@@ -28,14 +28,20 @@ import (
 
 // SignOptions describe a signature [Editor.Sign] makes.
 type SignOptions struct {
-	// Key signs, and Certificate is its certificate. The key is an RSA or
-	// an ECDSA key behind [crypto.Signer], so that it may be on a token or
-	// with a signing service; it is asked once, for a signature over a
-	// SHA-256 digest. Chain are the certificates between Certificate and
-	// a root, which go into the signature for who checks it.
+	// Key signs, and Certificate is its certificate. The key is an RSA,
+	// an ECDSA or an Ed25519 key behind [crypto.Signer], so that it may be
+	// on a token or with a signing service; it is asked once: for a
+	// signature over a SHA-256 digest, or with Ed25519 over the signed
+	// attributes themselves (RFC 8419, which digest the document with
+	// SHA-512). Chain are the certificates between Certificate and a root,
+	// which go into the signature for who checks it.
 	Key         crypto.Signer
 	Certificate *x509.Certificate
 	Chain       []*x509.Certificate
+	// PSS makes an RSA key sign by RSASSA-PSS — SHA-256, MGF1 with
+	// SHA-256, a salt of 32 bytes — rather than PKCS #1 v1.5; the key
+	// is then asked with [rsa.PSSOptions]. It is for RSA keys alone.
+	PSS bool
 
 	// Field is the fully qualified name of the signature field to sign,
 	// one of the document that is not signed yet, or the name of a new
@@ -155,8 +161,8 @@ func (e *Editor) SignContext(ctx context.Context, w io.Writer, opt SignOptions) 
 	if err != nil {
 		return err
 	}
-	return e.signed(w, sp, func(digest []byte) ([]byte, error) {
-		der, err := cms.SignCAdES(digest, opt.Certificate, opt.Key, opt.Chain...)
+	return e.signed(w, sp, cms.HashFor(opt.Key.Public()), func(digest []byte) ([]byte, error) {
+		der, err := cms.SignCAdES(digest, opt.Certificate, opt.Key, opt.PSS, opt.Chain...)
 		if err != nil {
 			return nil, fmt.Errorf("cera: signing: %w", err)
 		}
@@ -195,7 +201,7 @@ func (e *Editor) Timestamp(ctx context.Context, w io.Writer, ts TimestampFunc) (
 		return err
 	}
 	sp.room = timestampRoom
-	return e.signed(w, sp, func(digest []byte) ([]byte, error) {
+	return e.signed(w, sp, crypto.SHA256, func(digest []byte) ([]byte, error) {
 		got, err := ts(ctx, digest)
 		if err != nil {
 			return nil, fmt.Errorf("cera: timestamp: %w", err)
@@ -212,8 +218,8 @@ func (e *Editor) Timestamp(ctx context.Context, w io.Writer, ts TimestampFunc) (
 }
 
 // signed writes the update of the editor with the signature sp, whose
-// contents sign returns for the SHA-256 digest of the bytes it covers.
-func (e *Editor) signed(w io.Writer, sp *signPlan, sign func(digest []byte) ([]byte, error)) error {
+// contents sign returns for the digest by hash of the bytes it covers.
+func (e *Editor) signed(w io.Writer, sp *signPlan, hash crypto.Hash, sign func(digest []byte) ([]byte, error)) error {
 	if err := e.updatable(); err != nil {
 		return err
 	}
@@ -239,7 +245,7 @@ func (e *Editor) signed(w io.Writer, sp *signPlan, sign func(digest []byte) ([]b
 		return errors.New("cera: the file is too large to sign")
 	}
 	copy(out[br[0]:br[1]], ranges+strings.Repeat(" ", room-len(ranges)-1)+"]")
-	h := sha256.New()
+	h := hash.New()
 	h.Write(out[:c[0]])
 	h.Write(out[c[1]:])
 	der, err := sign(h.Sum(nil))
@@ -269,8 +275,15 @@ func (e *Editor) signCheck(opt SignOptions) (*signPlan, error) {
 		if !pub.Equal(opt.Certificate.PublicKey) {
 			return nil, errors.New("cera: the certificate is not that of the key")
 		}
+	case ed25519.PublicKey:
+		if !pub.Equal(opt.Certificate.PublicKey) {
+			return nil, errors.New("cera: the certificate is not that of the key")
+		}
 	default:
-		return nil, fmt.Errorf("cera: a %T cannot sign: want an RSA or an ECDSA key", pub)
+		return nil, fmt.Errorf("cera: a %T cannot sign: want an RSA, an ECDSA or an Ed25519 key", pub)
+	}
+	if _, isRSA := opt.Key.Public().(*rsa.PublicKey); opt.PSS && !isRSA {
+		return nil, errors.New("cera: RSASSA-PSS needs an RSA key")
 	}
 	if opt.Certify < 0 || opt.Certify > 3 {
 		return nil, fmt.Errorf("cera: certification permissions %d: want 1, 2 or 3", opt.Certify)

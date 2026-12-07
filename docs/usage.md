@@ -597,7 +597,8 @@ for _, s := range doc.Signatures() {
 `Intact` is the cryptography: the digest of the bytes the signature covers
 and the signature of the certificate's key (signed data of
 `adbe.pkcs7.detached`, `ETSI.CAdES.detached` and `adbe.pkcs7.sha1`, bare
-`adbe.x509.rsa_sha1`, document timestamps `ETSI.RFC3161`; RSA and ECDSA).
+`adbe.x509.rsa_sha1`, document timestamps `ETSI.RFC3161`; RSA by PKCS #1
+v1.5 and RSASSA-PSS, ECDSA, and Ed25519 over signed attributes).
 `Changes` compares the document as signed with the document as it is.
 Trust is against the roots the caller gives: cera has no trust list.
 
@@ -642,7 +643,9 @@ err := e.Sign(out, cera.SignOptions{
 ```
 
 The signature is a PAdES baseline signature (B-B, `ETSI.CAdES.detached`)
-with SHA-256, by an RSA or an ECDSA key, which is asked once. It has no
+with SHA-256, by an RSA or an ECDSA key, which is asked once; an RSA key
+signs by RSASSA-PSS with `PSS: true`, and an Ed25519 key signs the signed
+attributes themselves, the document digested with SHA-512 (RFC 8419). It has no
 timestamp and no validation data: its time is the signer's word.
 `Certify: 2` makes the author's certification instead, which says what
 may change afterwards — 1 nothing, 2 filling in forms and signing, 3 also
