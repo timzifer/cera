@@ -77,6 +77,10 @@ type Font struct {
 	// provider's stand-in for a composite font): CIDs find their glyphs
 	// through the characters they stand for.
 	byUnicode bool
+	// partial says the program stands in for a composite font without
+	// having all its characters: what it lacks is left out, not drawn as
+	// its glyph 0.
+	partial bool
 	// vertical is a composite font written top to bottom (WMode 1), with
 	// its default and per-CID vertical metrics (/DW2, /W2).
 	vertical bool
@@ -101,6 +105,9 @@ type Font struct {
 	builtinBase bool
 	// hasToUnicode says the font dictionary has a ToUnicode map.
 	hasToUnicode bool
+	// namedEncoding says /Encoding is a name, so that no code is named by
+	// /Differences.
+	namedEncoding bool
 	// gids caches the glyph index of each code of a simple font (-1 = not
 	// yet looked up).
 	gids [256]int32
@@ -210,6 +217,7 @@ func (d *Document) loadFontWith(dict pdf.Dict, key pdf.Name, data []byte) *Font 
 		}
 	}
 	f.hasToUnicode = !d.resolve(dict.Get("ToUnicode")).IsNull()
+	_, f.namedEncoding = d.name(dict.Get("Encoding"))
 	f.fontFacts(d, dict)
 	if f.composite() {
 		f.readCMap(d, dict)
@@ -390,6 +398,9 @@ func (f *Font) glyph(code int) (gid opentype.GlyphIndex, outline *Path) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	gid = f.glyphIndex(code)
+	if f.partial && gid == 0 {
+		return 0, nil
+	}
 	if p, ok := f.outlines[gid]; ok {
 		return gid, p
 	}
@@ -475,6 +486,13 @@ func (f *Font) simpleGlyphIndex(code int) opentype.GlyphIndex {
 			return opentype.GlyphIndex(g.GID)
 		}
 		return 0
+	}
+	if f.substituted {
+		if r, ok := f.unicodeOverride(code); ok {
+			if gid, ok := p.GlyphIndex(r); ok && gid != 0 {
+				return gid
+			}
+		}
 	}
 	if f.builtinBase {
 		if gid, ok := p.GlyphIndexByCode(byte(code)); ok && gid != 0 {

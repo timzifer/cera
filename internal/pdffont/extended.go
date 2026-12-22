@@ -57,8 +57,8 @@ var latinExtendedRunes = map[string]rune{
 	// letters written with a comma below rather than a cedilla, the Turkish
 	// and Azeri schwa, and the two the Adobe list names for Welsh and Maltese.
 	"Scommaaccent": 'Ș', "scommaaccent": 'ș',
-	"Afii10017": 'А', "afii10017": 'А',
-	"Wgrave": 'Ẁ', "wgrave": 'ẁ', "Wacute": 'Ẃ', "wacute": 'ẃ',
+	"Afii10017": 'А',
+	"Wgrave":    'Ẁ', "wgrave": 'ẁ', "Wacute": 'Ẃ', "wacute": 'ẃ',
 	"Wdieresis": 'Ẅ', "wdieresis": 'ẅ',
 	"Ygrave": 'Ỳ', "ygrave": 'ỳ',
 	"Hcaron": 'Ȟ', "hcaron": 'ȟ',

@@ -232,6 +232,7 @@ func (in *interp) show(s []byte, res pdf.Dict, depth int) {
 		em[0] = ts.size
 	}
 	composite := f.composite()
+	missing := false
 	for i := 0; i < len(s); {
 		// The code, its length, and the CID that selects widths and
 		// glyphs (the code itself for a simple font).
@@ -262,6 +263,10 @@ func (in *interp) show(s []byte, res pdf.Dict, depth int) {
 		}
 		if need {
 			gid, outline := f.glyph(cid)
+			if f.partial && gid == 0 && !missing {
+				missing = true
+				in.st.unsupported(f.missingKey())
+			}
 			mu := em.Mul(tx.tm)
 			g := Glyph{Code: code, GID: int(gid), Outline: outline, Advance: w}
 			if f.vertical {
