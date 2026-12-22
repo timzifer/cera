@@ -101,6 +101,9 @@ type Font struct {
 	builtinBase bool
 	// hasToUnicode says the font dictionary has a ToUnicode map.
 	hasToUnicode bool
+	// namedEncoding says /Encoding is a name, so that no code is named by
+	// /Differences.
+	namedEncoding bool
 	// gids caches the glyph index of each code of a simple font (-1 = not
 	// yet looked up).
 	gids [256]int32
@@ -210,6 +213,7 @@ func (d *Document) loadFontWith(dict pdf.Dict, key pdf.Name, data []byte) *Font 
 		}
 	}
 	f.hasToUnicode = !d.resolve(dict.Get("ToUnicode")).IsNull()
+	_, f.namedEncoding = d.name(dict.Get("Encoding"))
 	f.fontFacts(d, dict)
 	if f.composite() {
 		f.readCMap(d, dict)
@@ -475,6 +479,13 @@ func (f *Font) simpleGlyphIndex(code int) opentype.GlyphIndex {
 			return opentype.GlyphIndex(g.GID)
 		}
 		return 0
+	}
+	if f.substituted {
+		if r, ok := f.unicodeOverride(code); ok {
+			if gid, ok := p.GlyphIndex(r); ok && gid != 0 {
+				return gid
+			}
+		}
 	}
 	if f.builtinBase {
 		if gid, ok := p.GlyphIndexByCode(byte(code)); ok && gid != 0 {

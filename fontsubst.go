@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/go-opentype/fonts/arimo"
@@ -198,7 +200,9 @@ func (f *Font) substitute(d *Document) {
 		}
 	}
 	if f.composite() {
-		// Glyphs addressed by number: no stand-in draws them.
+		// Glyphs addressed by number: a stand-in draws them only when the
+		// document's ToUnicode map says which characters they are.
+		f.compositeStandIn(d, req)
 		return
 	}
 	if f.std != nil {
@@ -604,6 +608,74 @@ func (f *Font) standIn(req FontRequest, stretch float64) {
 	}
 }
 
+// compositeStandIn gives a composite font with Identity codes and a
+// ToUnicode map, such as a Word document's Arial left out of the file, the
+// stand-in of its family with the widest repertoire. A stand-in that has
+// not even half of the characters (CJK) is none.
+func (f *Font) compositeStandIn(d *Document, req FontRequest) {
+	if f.vertical || f.cmap == nil || !f.cmap.IsIdentity() || !f.hasToUnicode {
+		return
+	}
+	switch strings.ToLower(f.ordering) {
+	case "", "identity", "ucs":
+	default:
+		return
+	}
+	c := classOf(req)
+	fam := c.fam
+	if c.fallback != nil {
+		fam = c.fallback
+	}
+	i := 0
+	if req.Bold {
+		i |= 1
+	}
+	if req.Italic {
+		i |= 2
+	}
+	p := fam[i].get()
+	if p == nil {
+		return
+	}
+	has, lacks := 0, 0
+	for s := range f.pdf.UnicodeText() {
+		r, _ := utf8.DecodeRuneInString(s)
+		if gid, ok := p.GlyphIndex(r); ok && gid != 0 {
+			has++
+		} else {
+			lacks++
+		}
+	}
+	if has <= lacks {
+		return
+	}
+	f.attach(p)
+	f.substituted = true
+	f.byUnicode = true
+	f.bolden = fam[i].bolden
+	if c.stretch > 0 {
+		f.stretch = c.stretch
+	} else if s := stretchOf(d, f.pdf.Descriptor()); s > 0 {
+		f.stretch = s
+	}
+}
+
+// unicodeOverride is the character the ToUnicode map gives a code of a
+// simple font whose name comes only from the base encoding: a writer that
+// put Cyrillic letters into a font with WinAnsiEncoding says so there, and
+// a stand-in, unlike the font meant, is found by character.
+func (f *Font) unicodeOverride(code int) (rune, bool) {
+	if !f.hasToUnicode || f.pdf.Chosen(code) && !f.namedEncoding {
+		return 0, false
+	}
+	s, ok := f.pdf.ToUnicode(code)
+	if !ok {
+		return 0, false
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	return r, n == len(s) && unicode.Is(unicode.Cyrillic, r)
+}
+
 // lacking counts the codes of the font, those with a glyph name or all
 // of a symbolic font, that p has no glyph for.
 func (f *Font) lacking(p *opentype.Font) int {
@@ -617,6 +689,12 @@ func (f *Font) lacking(p *opentype.Font) int {
 		named = named && name != ".notdef"
 		symbolic := f.pdf.Symbolic()
 		if !named && !symbolic {
+			continue
+		}
+		if r, ok := f.unicodeOverride(code); ok {
+			if !has(r) {
+				n++
+			}
 			continue
 		}
 		if symbolic && (has(rune(code)) || has(rune(0xF000+code))) {

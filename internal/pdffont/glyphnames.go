@@ -80,6 +80,9 @@ func oneGlyphRune(name string) (rune, bool) {
 	if r, ok := greekAndMathRunes[name]; ok {
 		return r, true
 	}
+	if r, ok := cyrillicRunes[name]; ok {
+		return r, true
+	}
 	if len(name) == 1 {
 		return rune(name[0]), true
 	}
