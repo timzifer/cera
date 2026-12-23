@@ -8,8 +8,6 @@ github.com/go-simd/highway v0.0.13 h1:BSex+I3TnOzbPfU59wvBzn1ZsULiq7oEpgALA7BGlH
 github.com/go-simd/highway v0.0.13/go.mod h1:9azxZ9KzseClxeRCx++28rwHQEL1uiAM/AC+ErA+Lv8=
 github.com/tannevaled/gobig2 v0.2.0 h1:yx97/ltljALrIWDFVqHjPUIjAp3bfUUhH8Z8UROvNLc=
 github.com/tannevaled/gobig2 v0.2.0/go.mod h1:X0S1H+N35kg6zYgVYRqGMsGj3C35zs+iA2r1MXyPcV4=
-github.com/timzifer/forma v0.1.0 h1:N6eAKofSsMRnee/XhW/OzS/wOyN0jIknm01fzwWfBHE=
-github.com/timzifer/forma v0.1.0/go.mod h1:aFyF3z0z89vUVBSEA4FL5vkk/GVd9aZXqS3CRjwv/y0=
 github.com/timzifer/forma/fonts v0.1.0 h1:4cKlJBxKSd+Vv//KX74eAjbDDFmVUWhEjb7my55FX8U=
 github.com/timzifer/forma/fonts v0.1.0/go.mod h1:4yj5gi9rNGVs1g/4g6zqr9rQ6A519ninuCZMeVUUX5w=
 github.com/timzifer/stilus v0.20.0 h1:GsqwnnwdoHqtNvEgHnvIiekAiKrrQqpujfjWBKZwTng=
