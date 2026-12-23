@@ -12,8 +12,8 @@ github.com/timzifer/calamus v0.2.0 h1:pOdCAVu75XASMhL5fiI3+qObJMCtiKZ1ehA4ZOOPWd
 github.com/timzifer/calamus v0.2.0/go.mod h1:Z6fVRZRraaG0hgfvqynq9TM9vCq1ZGVm8AgDvnugCqw=
 github.com/timzifer/forma v0.1.0 h1:N6eAKofSsMRnee/XhW/OzS/wOyN0jIknm01fzwWfBHE=
 github.com/timzifer/forma v0.1.0/go.mod h1:aFyF3z0z89vUVBSEA4FL5vkk/GVd9aZXqS3CRjwv/y0=
-github.com/timzifer/forma/fonts v0.0.0-20261223113917-5940cb605a7e h1:UwgqlVGxF+/DRayhL6X01inEp/XSJuaHO4rghnG0Sfs=
-github.com/timzifer/forma/fonts v0.0.0-20261223113917-5940cb605a7e/go.mod h1:4yj5gi9rNGVs1g/4g6zqr9rQ6A519ninuCZMeVUUX5w=
+github.com/timzifer/forma/fonts v0.1.0 h1:4cKlJBxKSd+Vv//KX74eAjbDDFmVUWhEjb7my55FX8U=
+github.com/timzifer/forma/fonts v0.1.0/go.mod h1:4yj5gi9rNGVs1g/4g6zqr9rQ6A519ninuCZMeVUUX5w=
 github.com/timzifer/stilus v0.20.0 h1:GsqwnnwdoHqtNvEgHnvIiekAiKrrQqpujfjWBKZwTng=
 github.com/timzifer/stilus v0.20.0/go.mod h1:J8uybarHVrCcMUgRwrEkZOw5USCYqbIcfqjTGm2pB2o=
 github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=

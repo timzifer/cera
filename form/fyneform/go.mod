@@ -32,7 +32,7 @@ require (
 	github.com/stretchr/testify v1.11.1 // indirect
 	github.com/tannevaled/gobig2 v0.2.0 // indirect
 	github.com/timzifer/forma v0.1.0 // indirect
-	github.com/timzifer/forma/fonts v0.0.0-20261223113917-5940cb605a7e // indirect
+	github.com/timzifer/forma/fonts v0.1.0 // indirect
 	github.com/timzifer/stilus v0.20.0 // indirect
 	github.com/yuin/goldmark v1.8.2 // indirect
 	golang.org/x/image v0.24.0 // indirect

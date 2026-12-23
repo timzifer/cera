@@ -21,7 +21,7 @@ require (
 	github.com/gogpu/naga v0.21.10 // indirect
 	github.com/tannevaled/gobig2 v0.2.0 // indirect
 	github.com/timzifer/forma v0.1.0 // indirect
-	github.com/timzifer/forma/fonts v0.0.0-20261223113917-5940cb605a7e // indirect
+	github.com/timzifer/forma/fonts v0.1.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )
