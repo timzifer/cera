@@ -41,8 +41,8 @@ The levels of text extraction (`textbidi.go`) come from forma as well, in
 place of golang.org/x/text/unicode/bidi, which gave brackets between scripts
 the wrong side.
 
-go-opentype still reads the fonts of documents, as cera repairs damaged ones
-for it, and makes the subsets.
+At first go-opentype still read the fonts of documents and made the subsets;
+since [ADR 0016](0016-font-programs.md) forma does that too.
 
 ## Consequences
 

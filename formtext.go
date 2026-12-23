@@ -202,7 +202,7 @@ func (t *genText) shape(dst []genGlyph, it *genItem, start, end int, tools *text
 	if it.fb == nil {
 		return t.simple(dst, it, start, end, each)
 	}
-	in := shaping.Input{Font: it.fb.face, Text: t.s, Start: start, End: end, Script: it.script}
+	in := shaping.Input{Font: it.fb.prog, Text: t.s, Start: start, End: end, Script: it.script}
 	if it.level&1 != 0 {
 		in.Direction = shaping.RTL
 	}

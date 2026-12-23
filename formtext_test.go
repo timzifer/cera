@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-opentype/fonts/notosans"
-	"github.com/go-opentype/fonts/notosansarabic"
-	"github.com/go-opentype/fonts/notosansdevanagari"
 	"github.com/timzifer/cera/internal/stdfont"
+	"github.com/timzifer/forma/fonts/notosans"
+	"github.com/timzifer/forma/fonts/notosansarabic"
+	"github.com/timzifer/forma/fonts/notosansdevanagari"
 	"github.com/timzifer/forma/segment"
 )
 

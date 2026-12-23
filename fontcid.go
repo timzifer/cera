@@ -1,8 +1,9 @@
 package cera
 
 import (
-	"github.com/go-opentype/opentype"
 	"github.com/timzifer/cera/internal/pdf"
+	"github.com/timzifer/forma/font"
+	"github.com/timzifer/forma/shaping"
 
 	"github.com/timzifer/cera/internal/cmap"
 )
@@ -177,27 +178,24 @@ func (f *Font) verticalMetrics(cid int, w0 float64) (w1, vx, vy float64) {
 
 // verticalForm returns the vertical form of a glyph when the program's
 // GSUB table has one ('vert'). f.mu is held.
-func (f *Font) verticalForm(gid opentype.GlyphIndex) opentype.GlyphIndex {
-	if f.gsub == nil || gid == 0 {
+func (f *Font) verticalForm(gid font.GID) font.GID {
+	if gid == 0 {
 		return gid
 	}
 	if v, ok := f.vert[gid]; ok {
 		return v
 	}
-	v := gid
-	if out := f.gsub.Apply([]opentype.GlyphIndex{gid}, "vert"); len(out) == 1 {
-		v = out[0]
-	}
+	v := shaping.Substitute(f.program, gid, "vert")
 	if f.vert == nil {
-		f.vert = map[opentype.GlyphIndex]opentype.GlyphIndex{}
+		f.vert = map[font.GID]font.GID{}
 	}
 	f.vert[gid] = v
 	return v
 }
 
 // cidGlyph returns the glyph index of a CID. f.mu is held.
-func (f *Font) cidGlyph(cid int) opentype.GlyphIndex {
-	var gid opentype.GlyphIndex
+func (f *Font) cidGlyph(cid int) font.GID {
+	var gid font.GID
 	switch {
 	case f.byUnicode:
 		// A Unicode-keyed stand-in: the character the CID stands for.
@@ -213,15 +211,15 @@ func (f *Font) cidGlyph(cid int) opentype.GlyphIndex {
 			}
 		}
 		if ok {
-			gid, _ = f.program.GlyphIndex(r)
+			gid = f.program.Glyph(r)
 		}
-	case f.program.IsCIDKeyed():
+	case f.program.CIDKeyed():
 		// A CID-keyed CFF program maps identifiers through its own
 		// charset; CIDToGIDMap is defined only for TrueType-based ones.
-		gid, _ = f.program.GlyphIndexByCID(cid)
+		gid, _ = f.program.GlyphByCID(cid)
 	default:
 		g, _ := f.pdf.CIDToGID(cid)
-		gid = opentype.GlyphIndex(g)
+		gid = font.GID(g)
 	}
 	if f.vertical {
 		gid = f.verticalForm(gid)

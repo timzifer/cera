@@ -11,12 +11,11 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
-	"unicode/utf16"
 
-	"github.com/go-opentype/opentype"
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/pdfedit"
 	"github.com/timzifer/cera/internal/pdfwrite"
+	"github.com/timzifer/forma/font"
 	"github.com/timzifer/stilus"
 )
 
@@ -498,9 +497,9 @@ func StandardFont(name string) (*CanvasFont, error) {
 // canvasFontID numbers the embedded fonts, for their names in resources.
 var canvasFontID atomic.Int64
 
-// NewCanvasFont returns the font of a TrueType or OpenType program, which
-// must have a Unicode character map. The file gets a subset of it with the
-// glyphs drawn. data is kept, and must not change. A variable font is
+// NewCanvasFont returns the font of a TrueType or OpenType program, also in
+// a WOFF or WOFF2 file. It must have a Unicode character map. The PDF file
+// gets a subset of it with the glyphs drawn. data is kept, and must not change. A variable font is
 // drawn as its default instance. OpenType fonts whose CFF outlines are
 // CID-keyed or variable (CFF2) cannot be used.
 func NewCanvasFont(data []byte) (*CanvasFont, error) {
@@ -509,10 +508,8 @@ func NewCanvasFont(data []byte) (*CanvasFont, error) {
 	if p == nil {
 		return nil, errors.New("cera: not a TrueType or OpenType font with a Unicode character map")
 	}
-	if fb.cff {
-		if _, err := p.SubsetCFF([]opentype.GlyphIndex{0}); err != nil {
-			return nil, fmt.Errorf("cera: %w", err)
-		}
+	if p.CIDKeyed() {
+		return nil, errors.New("cera: the CFF outlines of the font are CID-keyed")
 	}
 	fb.name = postScriptName(p)
 	fb.res = pdf.Name(fmt.Sprintf("CeraFont%d", canvasFontID.Add(1)))
@@ -521,32 +518,9 @@ func NewCanvasFont(data []byte) (*CanvasFont, error) {
 
 // postScriptName returns the PostScript name of a font program (name 6 of
 // its name table), as a file may spell it.
-func postScriptName(p *opentype.Font) string {
-	name := ""
-	if t, ok := p.Table("name"); ok && len(t) >= 6 {
-		n, strs := int(t[2])<<8|int(t[3]), int(t[4])<<8|int(t[5])
-		for i := 0; i < n && 6+12*(i+1) <= len(t) && name == ""; i++ {
-			rec := t[6+12*i:]
-			u16 := func(k int) int { return int(rec[k])<<8 | int(rec[k+1]) }
-			off, length := strs+u16(10), u16(8)
-			if u16(6) != 6 || off+length > len(t) {
-				continue
-			}
-			s := t[off : off+length]
-			switch u16(0) {
-			case 0, 3: // Unicode, Windows: UTF-16
-				units := make([]uint16, len(s)/2)
-				for k := range units {
-					units[k] = uint16(s[2*k])<<8 | uint16(s[2*k+1])
-				}
-				name = string(utf16.Decode(units))
-			case 1: // Macintosh
-				name = string(s)
-			}
-		}
-	}
+func postScriptName(p *font.Font) string {
 	var b []byte
-	for _, r := range name {
+	for _, r := range p.Name(6) {
 		if r > 0x20 && r < 0x7f && !bytes.ContainsRune([]byte("()<>[]{}/%#"), r) {
 			b = append(b, byte(r))
 		}
@@ -621,7 +595,8 @@ func (f *CanvasFont) Width(s string, size float64) float64 {
 // fractions of its size.
 func (f *CanvasFont) Metrics() (ascent, descent float64) {
 	if f.fb != nil {
-		return float64(f.fb.prog.Ascent()) / f.fb.perEm, float64(f.fb.prog.Descent()) / f.fb.perEm
+		m := f.fb.prog.Metrics()
+		return float64(m.Ascent) / f.fb.perEm, float64(m.Descent) / f.fb.perEm
 	}
 	if sf := f.font(); sf != nil {
 		return sf.Metrics()

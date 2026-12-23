@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"image"
 	"testing"
+
+	"github.com/timzifer/forma/font"
 )
 
 // cidCFF builds a bare CID-keyed CFF program (Adobe-Identity-0) whose
@@ -124,47 +126,37 @@ func cidCFF(size int, topMatrix []float64, fdMatrices [][]float64, sel []byte) [
 	return b
 }
 
-func TestCFFFDScales(t *testing.T) {
+// The FontMatrix of a CID-keyed program is that of the glyph's Font DICT
+// and of the Top DICT together.
+func TestCIDCFFScales(t *testing.T) {
 	const k = 1.0 / 2048
 	for _, tc := range []struct {
-		name   string
-		top    []float64
-		fds    [][]float64
-		sel    []byte
-		want   [3]float64 // x scale of glyphs 0, 1, 2; 0 = nil result
-		absent bool
+		name string
+		top  []float64
+		fds  [][]float64
+		sel  []byte
+		want [2]float64 // scale of glyphs 1 and 2
 	}{
-		{name: "fd only", fds: [][]float64{{k, 0, 0, k, 0, 0}}, sel: []byte{0, 0, 0}, want: [3]float64{k, k, k}},
-		{name: "top identity", top: []float64{1, 0, 0, 1, 0, 0}, fds: [][]float64{{0.001, 0, 0, 0.001, 0, 0}}, sel: []byte{0, 0, 0}, want: [3]float64{0.001, 0.001, 0.001}},
-		{name: "both a thousandth", top: []float64{0.001, 0, 0, 0.001, 0, 0}, fds: [][]float64{{0.001, 0, 0, 0.001, 0, 0}}, sel: []byte{0, 0, 0}, want: [3]float64{0.001, 0.001, 0.001}},
-		{name: "per glyph", fds: [][]float64{{0.001, 0, 0, 0.001, 0, 0}, {k, 0, 0, k, 0, 0}}, sel: []byte{0, 1, 0}, want: [3]float64{0.001, k, 0.001}},
-		{name: "top only", top: []float64{k, 0, 0, k, 0, 0}, fds: [][]float64{nil}, sel: []byte{0, 0, 0}, absent: true},
-		{name: "none", fds: [][]float64{nil}, sel: []byte{0, 0, 0}, absent: true},
+		{"fd only", nil, [][]float64{{k, 0, 0, k, 0, 0}}, []byte{0, 0, 0}, [2]float64{k, k}},
+		{"top identity", []float64{1, 0, 0, 1, 0, 0}, [][]float64{{0.001, 0, 0, 0.001, 0, 0}}, []byte{0, 0, 0}, [2]float64{0.001, 0.001}},
+		{"both a thousandth", []float64{0.001, 0, 0, 0.001, 0, 0}, [][]float64{{0.001, 0, 0, 0.001, 0, 0}}, []byte{0, 0, 0}, [2]float64{0.001, 0.001}},
+		{"per glyph", nil, [][]float64{{0.001, 0, 0, 0.001, 0, 0}, {k, 0, 0, k, 0, 0}}, []byte{0, 1, 0}, [2]float64{k, 0.001}},
+		{"top only", []float64{k, 0, 0, k, 0, 0}, [][]float64{nil}, []byte{0, 0, 0}, [2]float64{k, k}},
+		{"none", nil, [][]float64{nil}, []byte{0, 0, 0}, [2]float64{0.001, 0.001}},
 	} {
-		s := readCFFFDScales(cidCFF(2048, tc.top, tc.fds, tc.sel))
-		if tc.absent {
-			if s != nil {
-				t.Errorf("%s: %+v, want nil", tc.name, s)
-			}
+		p, err := readProgram("FontFile3", cidCFF(2048, tc.top, tc.fds, tc.sel))
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}
-		if s == nil {
-			t.Errorf("%s: nil", tc.name)
-			continue
-		}
-		for g, w := range tc.want {
-			if sx, sy := s.scale(g); !approx(sx*1e6, w*1e6) || !approx(sy*1e6, w*1e6) {
-				t.Errorf("%s: glyph %d scale %g %g, want %g", tc.name, g, sx, sy, w)
+		var o font.Outline
+		for i, w := range tc.want {
+			p.Outline(&o, font.GID(i+1))
+			b, em := o.Bounds(), float64(p.UnitsPerEm())
+			if x, y := float64(b.X1)/em, float64(b.Y1)/em; !approx(x, 2048*w) || !approx(y, 2048*w) {
+				t.Errorf("%s: glyph %d is %g by %g em, want %g", tc.name, i+1, x, y, 2048*w)
 			}
 		}
-	}
-	// Truncated and foreign programs are nothing to scale.
-	full := cidCFF(2048, nil, [][]float64{{k, 0, 0, k, 0, 0}}, []byte{0, 0, 0})
-	for n := range len(full) {
-		readCFFFDScales(full[:n])
-	}
-	if readCFFFDScales([]byte("OTTO\x00\x01")) != nil {
-		t.Error("an OpenType font read as bare CFF")
 	}
 }
 

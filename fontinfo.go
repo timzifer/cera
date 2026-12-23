@@ -2,12 +2,10 @@ package cera
 
 import (
 	"context"
-	"encoding/binary"
-	"unicode/utf16"
 
-	"github.com/go-opentype/opentype"
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/pdffont"
+	"github.com/timzifer/forma/font"
 )
 
 // What a document says of its fonts and what cera draws them with: the
@@ -138,44 +136,15 @@ func (f *Font) fontFacts(d *Document, dict pdf.Dict) {
 
 // programName returns the full name of a font program, from its name
 // table (name 4, or 1 and 2), or its PostScript name (6).
-func programName(p *opentype.Font) string {
-	b, ok := p.Table("name")
-	if !ok || len(b) < 6 {
-		return ""
-	}
-	count, strOff := int(binary.BigEndian.Uint16(b[2:])), int(binary.BigEndian.Uint16(b[4:]))
-	found := map[uint16]string{}
-	for i := range count {
-		r := 6 + 12*i
-		if r+12 > len(b) {
-			break
-		}
-		platform, enc := binary.BigEndian.Uint16(b[r:]), binary.BigEndian.Uint16(b[r+2:])
-		id := binary.BigEndian.Uint16(b[r+6:])
-		n, off := int(binary.BigEndian.Uint16(b[r+8:])), int(binary.BigEndian.Uint16(b[r+10:]))
-		if strOff+off+n > len(b) || found[id] != "" {
-			continue
-		}
-		s := b[strOff+off : strOff+off+n]
-		switch {
-		case platform == 3 && (enc == 1 || enc == 10), platform == 0:
-			u := make([]uint16, len(s)/2)
-			for k := range u {
-				u[k] = binary.BigEndian.Uint16(s[2*k:])
-			}
-			found[id] = string(utf16.Decode(u))
-		case platform == 1 && enc == 0:
-			found[id] = string(s) // Mac Roman; the names are ASCII
-		}
-	}
-	if s := found[4]; s != "" {
+func programName(p *font.Font) string {
+	if s := p.Name(4); s != "" {
 		return s
 	}
-	if s := found[1]; s != "" {
-		if st := found[2]; st != "" && st != "Regular" {
+	if s := p.Name(1); s != "" {
+		if st := p.Name(2); st != "" && st != "Regular" {
 			return s + " " + st
 		}
 		return s
 	}
-	return found[6]
+	return p.Name(6)
 }

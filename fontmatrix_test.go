@@ -131,17 +131,3 @@ func TestFontMatrixShear(t *testing.T) {
 		})
 	}
 }
-
-func TestType1Matrix(t *testing.T) {
-	prog, _, _ := type1Program("G65")
-	if m, ok := type1Matrix(prog); !ok || m != [6]float64{0.001, 0, 0, 0.001, 0, 0} {
-		t.Errorf("PFA: %v %v", m, ok)
-	}
-	slanted := bytes.Replace(prog, []byte("[0.001 0 0 0.001 0 0]"), []byte("{0.001 0 0.000212 0.001 0 0}"), 1)
-	if _, ok := fontShear("FontFile", slanted); !ok {
-		t.Error("slanted Type 1 matrix not read")
-	}
-	if _, ok := fontShear("FontFile", prog); ok {
-		t.Error("a plain scale read as a shear")
-	}
-}

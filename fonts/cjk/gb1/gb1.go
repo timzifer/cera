@@ -2,7 +2,7 @@
 package gb1
 
 import (
-	"github.com/go-opentype/fonts/notosanssc"
+	"github.com/timzifer/forma/fonts/cjk/notosanssc"
 
 	"github.com/timzifer/cera/fonts/cjk"
 )

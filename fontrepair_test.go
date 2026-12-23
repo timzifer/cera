@@ -5,10 +5,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/go-opentype/opentype"
-
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/stdfont"
+	"github.com/timzifer/forma/font"
 )
 
 // shortHmtx returns a copy of a TrueType program whose hmtx table holds
@@ -29,33 +28,35 @@ func shortHmtx(t *testing.T, data []byte, metrics int) []byte {
 	return out
 }
 
+// glyphPath returns the outline of a glyph in font units.
+func glyphPath(p *font.Font, g font.GID) *Path {
+	var o font.Outline
+	p.Outline(&o, g)
+	return outlinePath(&o, 1, 1)
+}
+
 func TestReadProgramShortHmtx(t *testing.T) {
 	orig := stdfont.Symbol.Program()
-	want, err := opentype.Parse(orig)
+	want, err := font.Parse(orig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	short := shortHmtx(t, orig, 100)
-	if _, err := opentype.Parse(short); err == nil {
-		t.Fatal("the short hmtx table parses without repair; the test no longer tests it")
-	}
 	got, err := readProgram("FontFile2", short)
 	if err != nil {
 		t.Fatalf("readProgram: %v", err)
 	}
-	wf, gf := want.NewFace(want.UnitsPerEm()), got.NewFace(got.UnitsPerEm())
-	for _, gid := range []opentype.GlyphIndex{50, 99, 150} {
-		ws, _ := wf.GlyphOutline(gid)
-		gs, _ := gf.GlyphOutline(gid)
+	for _, gid := range []font.GID{50, 99, 150} {
+		ws, gs := glyphPath(want, gid), glyphPath(got, gid)
 		if !reflect.DeepEqual(ws, gs) {
 			t.Errorf("glyph %d: outline differs after the repair", gid)
 		}
 	}
 	// The pairs keep their advances; the glyphs after them take the last.
-	if w, g := wf.AdvanceIndex(50), gf.AdvanceIndex(50); w != g {
+	if w, g := want.Advance(50), got.Advance(50); w != g {
 		t.Errorf("glyph 50 advances %v, want %v", g, w)
 	}
-	if w, g := wf.AdvanceIndex(99), gf.AdvanceIndex(150); w != g {
+	if w, g := want.Advance(99), got.Advance(150); w != g {
 		t.Errorf("glyph 150 advances %v, want glyph 99's %v", g, w)
 	}
 }
@@ -93,14 +94,11 @@ func collection(data []byte) []byte {
 
 func TestReadProgramCollection(t *testing.T) {
 	orig := stdfont.Symbol.Program()
-	want, err := opentype.Parse(orig)
+	want, err := font.Parse(orig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ttc := collection(orig)
-	if _, err := opentype.Parse(ttc); err == nil {
-		t.Fatal("a collection parses as it is; the test no longer tests it")
-	}
 	got, err := readProgram("FontFile2", ttc)
 	if err != nil {
 		t.Fatalf("readProgram: %v", err)
@@ -108,9 +106,7 @@ func TestReadProgramCollection(t *testing.T) {
 	if got.NumGlyphs() != want.NumGlyphs() {
 		t.Fatalf("%d glyphs, want %d", got.NumGlyphs(), want.NumGlyphs())
 	}
-	wf, gf := want.NewFace(want.UnitsPerEm()), got.NewFace(got.UnitsPerEm())
-	ws, _ := wf.GlyphOutline(50)
-	gs, _ := gf.GlyphOutline(50)
+	ws, gs := glyphPath(want, 50), glyphPath(got, 50)
 	if !reflect.DeepEqual(ws, gs) {
 		t.Error("glyph 50: outline differs")
 	}
@@ -137,11 +133,11 @@ func sfntEntry(t *testing.T, data []byte, tag string) (dir, off, n int) {
 
 // TestReadProgramRepairsSFNT breaks a TrueType program the ways writers of
 // PDF subsets do (pdf.js bug868745, issue2537r, issue3405r, issue8480,
-// issue14618, issue11768_reduced, bug1050040): opentype.Parse rejects
-// each, readProgram reads it repaired with the glyphs of the original.
+// issue14618, issue11768_reduced, bug1050040): readProgram reads
+// each repaired with the glyphs of the original.
 func TestReadProgramRepairsSFNT(t *testing.T) {
 	orig := stdfont.Symbol.Program()
-	want, err := opentype.Parse(orig)
+	want, err := font.Parse(orig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,8 +211,8 @@ func TestReadProgramRepairsSFNT(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			broken := tc.break_(append([]byte(nil), orig...))
-			if _, err := opentype.Parse(broken); err == nil {
-				t.Fatal("opentype.Parse reads it as it is; the test no longer tests a repair")
+			if fixed, _ := soundSFNT(broken); len(fixed) == len(broken) && &fixed[0] == &broken[0] {
+				t.Fatal("it is sound as it is; the test no longer tests a repair")
 			}
 			got, err := readProgram("FontFile2", broken)
 			if err != nil {
@@ -229,10 +225,8 @@ func TestReadProgramRepairsSFNT(t *testing.T) {
 			if got.NumGlyphs() != wantGlyphs {
 				t.Errorf("%d glyphs, want %d", got.NumGlyphs(), wantGlyphs)
 			}
-			wf, gf := want.NewFace(want.UnitsPerEm()), got.NewFace(got.UnitsPerEm())
-			for _, gid := range []opentype.GlyphIndex{20, 50, 90} {
-				ws, _ := wf.GlyphOutline(gid)
-				gs, _ := gf.GlyphOutline(gid)
+			for _, gid := range []font.GID{20, 50, 90} {
+				ws, gs := glyphPath(want, gid), glyphPath(got, gid)
 				if !reflect.DeepEqual(ws, gs) {
 					t.Errorf("glyph %d: outline differs after the repair", gid)
 				}
@@ -283,22 +277,18 @@ func TestReadProgramRepairsCFF(t *testing.T) {
 		25, 255, 31, // reserved
 		139, 21, // nominalWidthX 0
 	}
-	want, err := opentype.ParseCFF(plainCFF(m))
+	want, err := font.ParseCFF(plainCFF(m))
 	if err != nil {
 		t.Fatal(err)
 	}
 	broken := plainCFF(m, private...)
-	if _, err := opentype.ParseCFF(broken); err == nil {
-		t.Fatal("opentype.ParseCFF reads it as it is; the test no longer tests a repair")
-	}
 	for _, key := range []pdf.Name{"FontFile3", "FontFile"} {
 		got, err := readProgram(key, broken)
 		if err != nil {
 			t.Fatalf("%s: readProgram: %v", key, err)
 		}
-		ws, _ := want.NewFace(1000).GlyphOutline(1)
-		gs, _ := got.NewFace(1000).GlyphOutline(1)
-		if len(gs) == 0 || !reflect.DeepEqual(ws, gs) {
+		ws, gs := glyphPath(want, 1), glyphPath(got, 1)
+		if gs == nil || !reflect.DeepEqual(ws, gs) {
 			t.Errorf("%s: the square is %v, want %v", key, gs, ws)
 		}
 	}
@@ -314,20 +304,12 @@ func TestReadProgramRepairsPFB(t *testing.T) {
 	pfb := seg(1, len1, prog[:len1])
 	pfb = append(pfb, seg(2, len2, prog[len1:len1+len2])...)
 	pfb = append(pfb, seg(1, len(prog)-len1-len2, nil)...) // the trailer, cut off
-	if _, err := opentype.ParseType1(pfb); err == nil {
-		t.Fatal("opentype.ParseType1 reads it as it is; the test no longer tests a repair")
-	}
 	got, err := readProgram("FontFile", pfb)
 	if err != nil {
 		t.Fatalf("readProgram: %v", err)
 	}
-	if gid, ok := got.GlyphIndexByName("G65"); !ok || gid == 0 {
+	if gid, ok := got.GlyphByName("G65"); !ok || gid == 0 {
 		t.Error("glyph G65 not found")
-	}
-	for _, data := range [][]byte{nil, prog, pfb[:3]} {
-		if _, ok := repairPFB(data); ok {
-			t.Errorf("%.8q is repaired", data)
-		}
 	}
 }
 
@@ -340,13 +322,10 @@ func FuzzRepair(f *testing.F) {
 	f.Add(append([]byte{0x80, 1, byte(len1), byte(len1 >> 8), 0, 0}, prog[:len1]...))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if fixed, ok := repairSFNT(data); ok {
-			_, _ = opentype.Parse(fixed)
+			_, _ = font.Parse(fixed)
 		}
-		if fixed, ok := repairCFF(data); ok {
-			_, _ = opentype.ParseCFF(fixed)
-		}
-		if fixed, ok := repairPFB(data); ok {
-			_, _ = opentype.ParseType1(fixed)
+		for _, key := range []pdf.Name{"FontFile", "FontFile2", "FontFile3"} {
+			_, _ = readProgram(key, data)
 		}
 	})
 }

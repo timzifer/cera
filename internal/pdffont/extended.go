@@ -32,7 +32,7 @@ var latinExtendedRunes = map[string]rune{
 	"Hcircumflex": 'Ĥ', "hcircumflex": 'ĥ', "Hbar": 'Ħ', "hbar": 'ħ',
 	"Itilde": 'Ĩ', "itilde": 'ĩ', "Imacron": 'Ī', "imacron": 'ī',
 	"Ibreve": 'Ĭ', "ibreve": 'ĭ', "Iogonek": 'Į', "iogonek": 'į',
-	"Idotaccent": 'İ', "dotlessi": 'ı', "IJ": 'Ĳ', "ij": 'ĳ',
+	"Idotaccent": 'İ', "Idot": 'İ', "dotlessi": 'ı', "IJ": 'Ĳ', "ij": 'ĳ',
 	"Jcircumflex": 'Ĵ', "jcircumflex": 'ĵ',
 	"Kcommaaccent": 'Ķ', "kcommaaccent": 'ķ', "kgreenlandic": 'ĸ',
 	"Lacute": 'Ĺ', "lacute": 'ĺ', "Lcommaaccent": 'Ļ', "lcommaaccent": 'ļ',

@@ -2,10 +2,10 @@ package cera
 
 import (
 	"bytes"
+	_ "embed"
 	"strings"
 	"testing"
 
-	"github.com/go-opentype/fonts/notosansjp"
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/testpdf"
 )
@@ -27,11 +27,14 @@ func textFieldsFile() []byte {
 	}.Bytes()
 }
 
-// japanese supplies Noto Sans JP for Adobe-Japan1, as fonts/cjk does.
+//go:embed testdata/fonts/notosansjp-subset.ttf
+var notoSansJP []byte
+
+// japanese supplies Noto Sans JP, a few of its glyphs, for Adobe-Japan1, as fonts/cjk does.
 type japanese struct{}
 
 func (japanese) Font(req FontRequest) ([]byte, bool) {
-	return notosansjp.TTF, req.Ordering == "Japan1"
+	return notoSansJP, req.Ordering == "Japan1"
 }
 
 // writtenFont returns the fallback font named res in the appearance of

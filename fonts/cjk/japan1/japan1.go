@@ -2,7 +2,7 @@
 package japan1
 
 import (
-	"github.com/go-opentype/fonts/notosansjp"
+	"github.com/timzifer/forma/fonts/cjk/notosansjp"
 
 	"github.com/timzifer/cera/fonts/cjk"
 )

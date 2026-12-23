@@ -35,6 +35,7 @@ they depend on.
 | [0013](0013-editing-documents.md) | Editing documents: `Document.Edit` | M9 | accepted |
 | [0014](0014-text-interaction.md) | Text interaction: selection, search, links and highlights | M9 | accepted |
 | [0015](0015-generated-text.md) | Generated text is laid out with forma | M9 | accepted |
+| [0016](0016-font-programs.md) | forma reads the fonts of documents | M9 | accepted |
 
 ## Template
 

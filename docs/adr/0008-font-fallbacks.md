@@ -67,7 +67,7 @@ is unaffected (positions only). `TextDevice` reports the writing mode.
 
 - **Symbol and ZapfDingbats** are subsets of DejaVu Sans (Bitstream Vera
   licence: permissive, no AGPL), 28 and 45 KB, built by
-  `internal/stdfont/gen` with go-opentype's `SubsetTrueType` from Adobe's
+  `internal/stdfont/gen` with forma's `SubsetTrueType` from Adobe's
   Core 14 AFMs and glyph lists. URW base 35 was not used: its current
   releases are AGPL. Glyph names map to characters through the glyph
   lists; names the lists put in the private use area (the bracket and
@@ -120,8 +120,8 @@ is unaffected (positions only). `TextDevice` reports the writing mode.
   along the column. `vertical-text` is gone.
 - **`fonts/cjk`** is a module with a `Provider` and one package per
   collection (`japan1`, `gb1`, `cns1`, `korea1`) over Noto Sans JP, SC and
-  KR from go-opentype/fonts, so a binary links only the collections it
-  imports. CNS1 uses Noto Sans SC (go-opentype has no TC). Those fonts are
+  KR from forma/fonts/cjk, so a binary links only the collections it
+  imports. CNS1 uses Noto Sans SC (forma has no TC). Those fonts are
   pinned at the default master of their variable upstream, which is a
   light weight; bold requests get the same weight.
 - **Standard font shapes** (#33): Helvetica, Times and Courier are drawn

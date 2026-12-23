@@ -71,14 +71,14 @@ func TestType1BuiltinEncodingWithoutCmap(t *testing.T) {
 	if f.program == nil || f.substituted || f.bad {
 		t.Fatalf("program not read: %+v", f)
 	}
-	if f.program.HasCharacterMap() {
+	if f.program.HasCharacters() {
 		t.Fatal("a Type 1 program should have no cmap")
 	}
 	for code, want := range map[int]string{32: "G32", 9: "G9"} {
 		f.mu.Lock()
 		gid := f.glyphIndex(code)
 		f.mu.Unlock()
-		if got, _ := f.program.GlyphName(gid); got != want {
+		if got := f.program.GlyphName(gid); got != want {
 			t.Errorf("code %d: glyph %d (%q), want %s", code, gid, got, want)
 		}
 	}
@@ -114,7 +114,7 @@ func TestType1BuiltinEncodingWithoutEncoding(t *testing.T) {
 		f.mu.Lock()
 		gid := f.glyphIndex(65)
 		f.mu.Unlock()
-		if got, _ := f.program.GlyphName(gid); got != tc.want {
+		if got := f.program.GlyphName(gid); got != tc.want {
 			t.Errorf("encoding %q: code 65 is glyph %q, want %s", tc.encoding, got, tc.want)
 		}
 	}

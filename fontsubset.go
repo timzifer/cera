@@ -8,11 +8,11 @@ import (
 	"math"
 	"slices"
 
-	"github.com/go-opentype/opentype"
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/pdfedit"
 	"github.com/timzifer/cera/internal/pdffont"
 	"github.com/timzifer/cera/internal/pdfwrite"
+	"github.com/timzifer/forma/font"
 )
 
 // Subsetting embedded fonts (SaveOptions.SubsetFonts). A font embedded
@@ -40,7 +40,7 @@ type glyphMeter struct {
 // shown are the glyphs of a font the pages show, and the codes they show
 // them by.
 type shown struct {
-	gids  map[opentype.GlyphIndex]bool
+	gids  map[font.GID]bool
 	codes map[int]bool
 }
 
@@ -51,12 +51,12 @@ func (m *glyphMeter) ShowText(run *GlyphRun, _ TextMode) {
 	}
 	u := m.fonts[f]
 	if u == nil {
-		u = &shown{gids: map[opentype.GlyphIndex]bool{}, codes: map[int]bool{}}
+		u = &shown{gids: map[font.GID]bool{}, codes: map[int]bool{}}
 		m.fonts[f] = u
 	}
 	for _, g := range run.Glyphs {
 		if g.GID >= 0 && g.GID <= math.MaxUint16 {
-			u.gids[opentype.GlyphIndex(g.GID)] = true
+			u.gids[font.GID(g.GID)] = true
 		}
 		u.codes[g.Code] = true
 	}
@@ -75,7 +75,7 @@ type progUse struct {
 	s     *pdf.Stream
 	fonts []*Font
 	codes []map[int]bool // of each font, the codes shown
-	gids  map[opentype.GlyphIndex]bool
+	gids  map[font.GID]bool
 	whole bool
 }
 
@@ -121,7 +121,7 @@ func (e *Editor) fontPlan(doc *pdfedit.Doc) error {
 		k := progKey{d.r, ref.Num}
 		u := progs[k]
 		if u == nil {
-			u = &progUse{d: d, key: key, s: s, gids: map[opentype.GlyphIndex]bool{}}
+			u = &progUse{d: d, key: key, s: s, gids: map[font.GID]bool{}}
 			progs[k] = u
 			order = append(order, k)
 		}
@@ -218,7 +218,7 @@ func (u *progUse) subset(doc *pdfedit.Doc, k progKey) error {
 		return errors.New("the program does not decode")
 	}
 	data := dec.Data
-	gids := make([]opentype.GlyphIndex, 0, len(u.gids))
+	gids := make([]font.GID, 0, len(u.gids))
 	for g := range u.gids {
 		gids = append(gids, g)
 	}
@@ -243,8 +243,8 @@ func (u *progUse) subset(doc *pdfedit.Doc, k progKey) error {
 	case sfnt && hasTable(data, "glyf"):
 		sub, err = subsetGlyf(data, gids, drop)
 	case sfnt && hasTable(data, "CFF "):
-		var p *opentype.Font
-		if p, err = opentype.Parse(data); err == nil {
+		var p *font.Font
+		if p, err = font.Parse(data); err == nil {
 			var table []byte
 			if table, err = p.SubsetCFF(gids); err == nil {
 				drop["CFF "] = table
@@ -252,13 +252,9 @@ func (u *progUse) subset(doc *pdfedit.Doc, k progKey) error {
 			}
 		}
 	case !sfnt && u.key == "FontFile3":
-		// A bare program: in the smallest OpenType file that holds it,
-		// for the subsetter, which works on such files.
-		var p *opentype.Font
-		if p, err = opentype.ParseCFF(data); err == nil {
-			if p, err = opentype.Parse(wrapCFF(data, p.NumGlyphs())); err == nil {
-				sub, err = p.SubsetCFF(gids)
-			}
+		var p *font.Font
+		if p, err = font.ParseCFF(data); err == nil {
+			sub, err = p.SubsetCFF(gids)
 		}
 	default:
 		return errors.New("no program cera subsets")
@@ -276,22 +272,19 @@ func (u *progUse) subset(doc *pdfedit.Doc, k progKey) error {
 	if err != nil {
 		return err
 	}
-	face := p.NewFace(p.UnitsPerEm())
+	var a, b font.Outline
 	for i, f := range u.fonts {
-		f.mu.Lock()
 		for _, g := range gids {
-			a, _ := f.face.GlyphOutline(g)
-			b, _ := face.GlyphOutline(g)
-			if !slices.Equal(a, b) {
-				f.mu.Unlock()
+			f.program.Outline(&a, g)
+			p.Outline(&b, g)
+			if !slices.Equal(a.Ops, b.Ops) || !slices.Equal(a.Points, b.Points) {
 				return errors.New("a glyph changed")
 			}
 		}
-		f.mu.Unlock()
 		if f.composite() {
 			continue
 		}
-		nf := d.loadFontWith(f.pdf.Dict(), u.key, sub)
+		nf := d.loadFontWith(f.pdf.Dict(), p)
 		if nf.program == nil || nf.bad || nf.substituted {
 			return errors.New("the subset does not read")
 		}
@@ -522,7 +515,7 @@ func tableSum(b []byte) uint32 {
 // gids, glyph 0 and the components of composite glyphs kept: the glyphs
 // keep their numbers. repl are further tables to replace, nil to leave
 // out.
-func subsetGlyf(b []byte, gids []opentype.GlyphIndex, repl map[string][]byte) ([]byte, error) {
+func subsetGlyf(b []byte, gids []font.GID, repl map[string][]byte) ([]byte, error) {
 	ts, ok := subTables(b)
 	if !ok {
 		return nil, errors.New("not an sfnt file")
@@ -636,24 +629,6 @@ func glyphComponents(g []byte) []int {
 		}
 	}
 	return out
-}
-
-// wrapCFF returns an OpenType file of a bare CFF program of n glyphs, with
-// the tables a reader asks for and no more.
-func wrapCFF(cff []byte, n int) []byte {
-	head := make([]byte, 54)
-	binary.BigEndian.PutUint32(head, 0x00010000)
-	binary.BigEndian.PutUint32(head[12:], 0x5F0F3CF5)
-	binary.BigEndian.PutUint16(head[18:], 1000)
-	maxp := make([]byte, 6)
-	binary.BigEndian.PutUint32(maxp, 0x00005000)
-	binary.BigEndian.PutUint16(maxp[4:], uint16(n))
-	hhea := make([]byte, 36)
-	binary.BigEndian.PutUint32(hhea, 0x00010000)
-	binary.BigEndian.PutUint16(hhea[34:], 1)
-	hmtx := make([]byte, 4+2*max(n-1, 0))
-	tables := []subTable{{"CFF ", cff}, {"head", head}, {"hhea", hhea}, {"hmtx", hmtx}, {"maxp", maxp}}
-	return writeTables([]byte("OTTO"), tables)
 }
 
 // samePath reports whether two glyph outlines are the same.
