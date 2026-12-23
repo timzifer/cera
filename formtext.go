@@ -9,6 +9,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/timzifer/forma"
 	"github.com/timzifer/forma/bidi"
 	"github.com/timzifer/forma/segment"
 	"github.com/timzifer/forma/shaping"
@@ -106,12 +107,12 @@ func mirror(r rune) rune {
 
 // has reports whether fb has all of the character s, as people see it.
 func (fb *fallbackFont) has(s string) bool {
-	for _, r := range s {
-		if _, ok := fb.glyph(r); !ok && !ignorable(r) {
-			return false
-		}
+	if s == "\u00a0" {
+		_, ok := fb.glyph(0xa0)
+		return ok
 	}
-	return true
+	p := fb.program()
+	return p != nil && forma.Covers(p, s)
 }
 
 // composed returns the character s with its accents in one, where Unicode

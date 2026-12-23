@@ -53,7 +53,6 @@ since [ADR 0016](0016-font-programs.md) forma does that too.
   that now break after a hyphen, too.
 - The fallback fonts are still Arimo and those of the `FontProvider` for
   Chinese, Japanese and Korean. A field with Arabic needs a font that has it.
-- forma is private for now: building cera needs `GOPRIVATE` and access to it.
 
 ## Alternatives considered
 
