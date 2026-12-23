@@ -13,6 +13,7 @@ cores are used. The rest comes from libraries:
 | fonts: PDF side (encodings, widths, ToUnicode) | cera (`internal/pdffont`); glyph-name tables and ToUnicode reader from [go-pdfkit/pdffont](https://github.com/go-pdfkit/pdffont) (BSD-3) |
 | fonts: programs (TrueType, CFF, Type 1) | [go-opentype/opentype](https://github.com/go-opentype/opentype); FDArray matrices of CID-keyed CFF in cera (`cffcid.go`) |
 | fonts: stand-ins | [go-opentype/fonts](https://github.com/go-opentype/fonts): TeX Gyre Heros, Termes, Cursor (GUST Font License, `internal/stdfont`); Arimo, Tinos, Cousine, DejaVu Sans subsets, Noto Sans JP/SC/KR (`fonts/cjk`) |
+| generated text: shaping, line breaks, bidirectional text | [forma](https://github.com/timzifer/forma) (`formtext.go`, [ADR 0015](adr/0015-generated-text.md)) |
 | fonts: CMaps, vertical writing, font providers | cera; predefined CMaps from [Adobe's CMap resources](https://github.com/adobe-type-tools/cmap-resources) (BSD-3) |
 | text: glyph selection, glyph cache, Type 3, render modes | cera |
 | images: samples, masks, mip levels, image cache | cera; codecs [go-images/jpeg](https://github.com/go-images/jpeg) (BSD-3), [go-images/jpeg2000](https://github.com/go-images/jpeg2000), [gobig2](https://github.com/tannevaled/gobig2) (Apache-2.0) |

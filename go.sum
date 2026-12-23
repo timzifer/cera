@@ -12,6 +12,8 @@ github.com/go-simd/highway v0.0.13 h1:BSex+I3TnOzbPfU59wvBzn1ZsULiq7oEpgALA7BGlH
 github.com/go-simd/highway v0.0.13/go.mod h1:9azxZ9KzseClxeRCx++28rwHQEL1uiAM/AC+ErA+Lv8=
 github.com/tannevaled/gobig2 v0.2.0 h1:yx97/ltljALrIWDFVqHjPUIjAp3bfUUhH8Z8UROvNLc=
 github.com/tannevaled/gobig2 v0.2.0/go.mod h1:X0S1H+N35kg6zYgVYRqGMsGj3C35zs+iA2r1MXyPcV4=
+github.com/timzifer/forma v0.0.0-20261223102410-4ab42bfdae94 h1:kZ6PEHkAFdCb6YjH3sXXwsO3ylQsdMhLzS3XM7dNUSI=
+github.com/timzifer/forma v0.0.0-20261223102410-4ab42bfdae94/go.mod h1:aFyF3z0z89vUVBSEA4FL5vkk/GVd9aZXqS3CRjwv/y0=
 github.com/timzifer/stilus v0.20.0 h1:GsqwnnwdoHqtNvEgHnvIiekAiKrrQqpujfjWBKZwTng=
 github.com/timzifer/stilus v0.20.0/go.mod h1:J8uybarHVrCcMUgRwrEkZOw5USCYqbIcfqjTGm2pB2o=
 github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=

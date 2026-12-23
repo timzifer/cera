@@ -45,6 +45,8 @@ github.com/tetratelabs/wazero v1.12.0 h1:DuWcpNu/FzgEXgGBDp8J1Spc+CWOvvtvVyjKlaZ
 github.com/tetratelabs/wazero v1.12.0/go.mod h1:LvKtzl2RqO4gyF27BiXU+nKAjcV8f38U+kP/q2vgxh0=
 github.com/timzifer/figure v0.14.1-0.20260929122627-5c067d67d2c9 h1:VkJaMs7ud22FvXj+HQqPkeCckUIeLfDxtGpVs9Ntsb0=
 github.com/timzifer/figure v0.14.1-0.20260929122627-5c067d67d2c9/go.mod h1:q8KmlPjxcoOTgAe9gR4RNdTCwTb2bzA9CDlNIyzbXtE=
+github.com/timzifer/forma v0.0.0-20261223102410-4ab42bfdae94 h1:kZ6PEHkAFdCb6YjH3sXXwsO3ylQsdMhLzS3XM7dNUSI=
+github.com/timzifer/forma v0.0.0-20261223102410-4ab42bfdae94/go.mod h1:aFyF3z0z89vUVBSEA4FL5vkk/GVd9aZXqS3CRjwv/y0=
 github.com/timzifer/stilus v0.20.0 h1:GsqwnnwdoHqtNvEgHnvIiekAiKrrQqpujfjWBKZwTng=
 github.com/timzifer/stilus v0.20.0/go.mod h1:J8uybarHVrCcMUgRwrEkZOw5USCYqbIcfqjTGm2pB2o=
 github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=

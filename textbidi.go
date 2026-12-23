@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/text/unicode/bidi"
+	"github.com/timzifer/forma/bidi"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -62,8 +62,7 @@ func strongRTL(s string) bool {
 	if n == 0 || r < 0x590 {
 		return false
 	}
-	p, _ := bidi.LookupRune(r)
-	return p.Class() == bidi.R || p.Class() == bidi.AL
+	return bidi.Strong(r) == bidi.RTL
 }
 
 // reorderLine puts the characters of a line, the indices idx into chars,
@@ -84,7 +83,7 @@ func reorderLine(chars []TextChar, idx []int) bool {
 		case r < 0x590 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= 0xc0):
 			ltr++
 		case r >= 0x590:
-			if p, _ := bidi.LookupRune(r); p.Class() == bidi.L {
+			if bidi.Strong(r) == bidi.LTR {
 				ltr++
 			}
 		}
@@ -104,72 +103,53 @@ func reorderLine(chars []TextChar, idx []int) bool {
 		}
 	}
 
-	// One character of text for each, after a mark that sets the
-	// direction of the line: the algorithm would take that of the first
-	// letter, which in visual order is the last or any other.
-	base := rtl > ltr
-	visual := make([]rune, 1, len(idx)+1)
-	visual[0] = '‎'
+	// One character of text for each. The direction of the line is given:
+	// the algorithm would take that of the first letter, which in visual
+	// order is the last or any other.
+	base, dir := rtl > ltr, bidi.LTR
 	if base {
-		visual[0] = '‏'
+		dir = bidi.RTL
 	}
 	// at returns the place in idx of character k of the text.
 	at := func(k int) int {
 		if base {
-			return len(idx) - k
+			return len(idx) - 1 - k
 		}
-		return k - 1
+		return k
 	}
-	for k := 1; k <= len(idx); k++ {
+	var visual strings.Builder
+	for k := range idx {
 		r, n := utf8.DecodeRuneInString(chars[idx[at(k)]].Text)
 		if n == 0 || r == utf8.RuneError {
-			r = '￼' // an object: neutral
+			r = '\uFFFC' // an object: neutral
 		}
-		visual = append(visual, r)
+		visual.WriteRune(r)
 	}
+	text := visual.String()
 	var p bidi.Paragraph
-	if _, err := p.SetString(string(visual)); err != nil {
-		return base
-	}
-	order, err := p.Order()
-	if err != nil {
-		return base
-	}
+	runs := levelRuns(p.Resolve(nil, text, dir))
 
 	// The level of each character: 0 for what reads from the left on a
 	// line that does, 1 for what reads from the right, 2 for letters and
 	// numbers that read from the left inside that.
 	level := make([]uint8, len(idx))
-	number := func(lo, hi int) bool {
-		for _, r := range visual[lo : hi+1] {
-			switch c, _ := bidi.LookupRune(r); c.Class() {
-			case bidi.L, bidi.R, bidi.AL:
-				return false
-			}
-		}
-		return true
-	}
-	n := order.NumRuns()
-	dirs := make([]bidi.Direction, n)
-	spans := make([][2]int, n)
-	for i := range n {
-		run := order.Run(i)
-		dirs[i] = run.Direction()
-		spans[i][0], spans[i][1] = run.Pos()
-	}
-	for i := range n {
-		lo, hi := spans[i][0], spans[i][1]
+	k := 0
+	for i, run := range runs {
+		part := text[run.Start:run.End]
+		number := !strings.ContainsFunc(part, func(r rune) bool { return bidi.Strong(r) != bidi.Auto })
+		beside := i > 0 && runs[i-1].Level&1 != 0 || i+1 < len(runs) && runs[i+1].Level&1 != 0
 		lv := uint8(0)
 		switch {
-		case dirs[i] == bidi.RightToLeft:
+		case run.Level&1 != 0:
 			lv = 1
 		case base:
 			lv = 2
-		case number(lo, hi) && (i > 0 && dirs[i-1] == bidi.RightToLeft || i+1 < n && dirs[i+1] == bidi.RightToLeft):
+		case number && beside:
 			lv = 2 // a number in a phrase that reads from the right
 		}
-		for k := max(lo, 1); k <= hi && k <= len(idx); k++ {
+		for range part {
 			level[at(k)] = lv
+			k++
 		}
 	}
 
@@ -194,4 +174,18 @@ func reorderLine(chars []TextChar, idx []int) bool {
 		chars[ci].rtl = level[k] == 1
 	}
 	return base
+}
+
+// levelRuns returns the runs of one level in the order of the text.
+func levelRuns(levels []bidi.Level) []bidi.Run {
+	var runs []bidi.Run
+	for i := 0; i < len(levels); {
+		j := i + 1
+		for j < len(levels) && levels[j] == levels[i] {
+			j++
+		}
+		runs = append(runs, bidi.Run{Start: i, End: j, Level: levels[i]})
+		i = j
+	}
+	return runs
 }

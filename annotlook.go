@@ -324,7 +324,8 @@ func (d *Document) icon(w csw, a *Annotation, fonts genFonts) (csw, pdf.Dict) {
 	label := func(s string, size, x, y float64) {
 		e := d.drFont(nil, "", []string{s}, fonts)
 		beginText(&w, e, size, []float64{0})
-		show(&w, e, s, x-e.width(s)*size/2, y)
+		l := e.line(s)
+		show(&w, e, l, x-l.width*size/2, y)
 		w.op("ET")
 		res = e.resources()
 	}
@@ -422,12 +423,13 @@ func (d *Document) stampIn(w csw, r Rect, name string, c []float64, fonts genFon
 	e := d.drFont(nil, "", []string{text}, fonts)
 	asc, desc := lineHeight(e)
 	pad := 2.5 * lw
-	size := min((in.Dy()-2*pad)/(asc-desc), (in.Dx()-2*pad)/max(e.width(text), 0.1))
+	l := e.line(text)
+	size := min((in.Dy()-2*pad)/(asc-desc), (in.Dx()-2*pad)/max(l.width, 0.1))
 	if size <= 0 {
 		return w, pdf.Dict{}
 	}
 	beginText(&w, e, size, c)
-	show(&w, e, text, (r.X0+r.X1)/2-e.width(text)*size/2, (r.Y0+r.Y1)/2-(asc+desc)*size/2)
+	show(&w, e, l, (r.X0+r.X1)/2-l.width*size/2, (r.Y0+r.Y1)/2-(asc+desc)*size/2)
 	w.op("ET")
 	return w, e.resources()
 }

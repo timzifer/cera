@@ -9,6 +9,7 @@ require (
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-opentype/opentype v0.16.0
 	github.com/tannevaled/gobig2 v0.2.0
+	github.com/timzifer/forma v0.0.0-20261223102410-4ab42bfdae94
 	github.com/timzifer/stilus v0.20.0
 	golang.org/x/text v0.44.0
 )

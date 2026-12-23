@@ -70,7 +70,7 @@ func (e *Editor) Draw(i int, over bool, draw func(c *Canvas)) error {
 	if err != nil {
 		return err
 	}
-	c := pageCanvas(w, h)
+	c := e.pageCanvas(w, h)
 	draw(c)
 	for len(c.stack) > 0 {
 		c.Restore()
@@ -129,7 +129,8 @@ type Canvas struct {
 	gs      []canvasGS
 	fonts   []*CanvasFont
 	fbs     []*fallbackFont
-	glyphs  map[*fallbackFont]map[opentype.GlyphIndex]rune
+	glyphs  map[*fallbackFont]map[uint16]bool
+	names   *glyphNames // of all canvases of the editor
 	images  []*CanvasImage
 	pages   []canvasPage
 	lacking bool
@@ -412,8 +413,8 @@ func (c *Canvas) DrawPage(src *Document, index int, r Rect) error {
 
 // DrawText draws s in font f at size, in col, from (x, y) on: the start of
 // its baseline. It returns the width of what it drew. The text is one
-// line, drawn character by character, left to right: there is no shaping,
-// no kerning and no reordering. A character f lacks is drawn in a fallback
+// line, shaped and put in the order it is read in, with the direction of its
+// first letter; the standard fonts have no kerning. A character f lacks is drawn in a fallback
 // font (Latin, Greek, Cyrillic), and as a question mark, or the glyph of
 // an embedded font for what it lacks, when that has none either.
 func (c *Canvas) DrawText(s string, x, y float64, f *CanvasFont, size float64, col color.Color) float64 {
@@ -436,9 +437,11 @@ func (c *Canvas) DrawText(s string, x, y float64, f *CanvasFont, size float64, c
 			c.fonts = append(c.fonts, f)
 		}
 	}
-	show(&c.cw, e, s, 0, 0)
+	l := e.line(s)
+	show(&c.cw, e, l, 0, 0)
 	c.cw.op("ET")
-	return e.width(s) * size
+	defer l.release()
+	return l.width * size
 }
 
 // Canvas hears what its text shows, to embed the fonts with it.
@@ -447,16 +450,15 @@ func (c *Canvas) helvetica() pdf.Object             { return pdf.Null }
 func (c *Canvas) fallback(*fallbackFont) pdf.Object { return pdf.Null }
 func (c *Canvas) missing(rune)                      { c.lacking = true }
 
-func (c *Canvas) used(fb *fallbackFont, gid opentype.GlyphIndex, r rune) {
+func (c *Canvas) used(fb *fallbackFont, gid uint16, s string) bool {
 	m := c.glyphs[fb]
 	if m == nil {
-		m = map[opentype.GlyphIndex]rune{}
+		m = map[uint16]bool{}
 		c.glyphs[fb] = m
 		c.fbs = append(c.fbs, fb)
 	}
-	if _, ok := m[gid]; !ok {
-		m[gid] = r
-	}
+	m[gid] = true
+	return c.names.name(fb, gid, s)
 }
 
 // CanvasFont is a font to draw text with: one of the standard 14 fonts,
@@ -747,8 +749,8 @@ func (cf *canvasForms) add(o pdf.Object) pdf.Object {
 }
 
 // pageCanvas returns a canvas of w by h points.
-func pageCanvas(w, h float64) *Canvas {
-	return &Canvas{w: w, h: h, cur: canvasState{opacity: 1, set: canvasGS{alpha: 1}}, glyphs: map[*fallbackFont]map[opentype.GlyphIndex]rune{}}
+func (e *Editor) pageCanvas(w, h float64) *Canvas {
+	return &Canvas{w: w, h: h, cur: canvasState{opacity: 1, set: canvasGS{alpha: 1}}, glyphs: map[*fallbackFont]map[uint16]bool{}, names: &e.names}
 }
 
 // drawPlan writes what was drawn on the pages: a form XObject for each
@@ -778,8 +780,8 @@ func (cf *canvasForms) form(c *Canvas, m Matrix) pdf.Ref {
 	}
 	for _, fb := range c.fbs {
 		fonts = append(fonts, pdf.Entry{Key: fb.res, Val: e.gen.fallback(fb)})
-		for gid, r := range c.glyphs[fb] {
-			e.gen.used(fb, gid, r)
+		for gid := range c.glyphs[fb] {
+			e.gen.used(fb, gid, "")
 		}
 	}
 	if len(fonts) > 0 {
