@@ -36,6 +36,7 @@ go.work.sum
 # corpus and reports (fetched or generated, never committed)
 /testdata/*/
 !/testdata/fuzz/
+!/testdata/fonts/
 /ext/
 /report/
 /corpus
