@@ -54,6 +54,15 @@ since [ADR 0016](0016-font-programs.md) forma does that too.
 - The fallback fonts are still Arimo and those of the `FontProvider` for
   Chinese, Japanese and Korean. A field with Arabic needs a font that has it.
 
+- Other readers can give Arabic with vowel signs, and brackets around Arabic
+  digits, in another order. cera reads `كِتَابٌ لا (٢٣)` back as it was written.
+  Poppler 24.02.0 (`pdftotext`, plain, `-layout` and `-raw`) and PDFium
+  (pypdfium2 5.15.2) do not: they sort glyphs by where they are and do not use
+  `/ActualText` for the order. From the same text in a PDF that Chromium 153
+  wrote, Poppler reads exactly the same (plain and `-layout`), and PDFium errs
+  in the same places. Text without vowel signs and brackets, such as
+  `السلام عليكم`, is right in both. Nothing was normalized for this.
+
 ## Alternatives considered
 
 - Kerning the standard fonts: their widths are fixed by the standard, their
