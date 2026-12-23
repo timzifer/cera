@@ -322,7 +322,7 @@ func (d *Document) widgetContent(cw csw, w *Widget, v Value, W, H float64, fonts
 		}
 		multi := f.Flags&FfMultiline != 0
 		if !multi {
-			text = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(text)
+			text = toSpace.Replace(text)
 		}
 		e := d.genFont(w, []string{text}, fonts)
 		clipBox(&cw, inner)

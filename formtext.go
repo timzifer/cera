@@ -369,10 +369,17 @@ type genBlock struct {
 	upTo [][]float64
 }
 
+// The characters that always end a line, as Unicode has it (UAX #14), as
+// newlines or as spaces.
+var (
+	toLF    = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+	toSpace = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\v", " ", "\f", " ", "\u0085", " ", "\u2028", " ", "\u2029", " ")
+)
+
 // block prepares text of several paragraphs.
 func (e *encoder) block(s string) *genBlock {
 	b := new(genBlock)
-	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+	s = toLF.Replace(s)
 	tools := textToolsPool.Get().(*textTools)
 	defer textToolsPool.Put(tools)
 	var glyphs []genGlyph

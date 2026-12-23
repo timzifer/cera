@@ -136,6 +136,7 @@ func TestWrap(t *testing.T) {
 		{"one two three", "one two", []string{"one two", "three"}},
 		{"one two  three", "one two", []string{"one two", "three"}},
 		{"one\r\n\ntwo\rthree", "three", []string{"one", "", "two", "three"}},
+		{"one\u0085two\u2028\u2029three\vfour\ffive\u2028", "one two three four five", []string{"one", "two", "", "three", "four", "five", ""}},
 		{"well-known", "well-kn", []string{"well-", "known"}},
 		{"a mmmmmmm b", "mmm", []string{"a", "mmm", "mmm", "m b"}},
 		{"mme\u0301", "mm", []string{"mm", "e\u0301"}},
