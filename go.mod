@@ -7,7 +7,7 @@ require (
 	github.com/go-images/jpeg v0.3.0
 	github.com/go-images/jpeg2000 v0.14.0
 	github.com/tannevaled/gobig2 v0.2.0
-	github.com/timzifer/forma v0.1.0
+	github.com/timzifer/forma v0.2.0
 	github.com/timzifer/forma/fonts v0.1.0
 	github.com/timzifer/stilus v0.20.0
 	golang.org/x/text v0.44.0

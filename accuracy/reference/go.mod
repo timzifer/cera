@@ -21,7 +21,7 @@ require (
 	github.com/klippa-app/go-pdfium v1.21.1 // indirect
 	github.com/tannevaled/gobig2 v0.2.0 // indirect
 	github.com/tetratelabs/wazero v1.12.0 // indirect
-	github.com/timzifer/forma v0.1.0 // indirect
+	github.com/timzifer/forma v0.2.0 // indirect
 	github.com/timzifer/forma/fonts v0.1.0 // indirect
 	github.com/timzifer/forma/fonts/cjk v0.1.0 // indirect
 	github.com/timzifer/stilus v0.20.0 // indirect
