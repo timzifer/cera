@@ -122,6 +122,28 @@ jobs:
           GOOS=js GOARCH=wasm go build -tags cera_nogyre ./... || exit 1
           go test -tags cera_nogyre .
 
+  # GOEXPERIMENT=simd holds for a whole program, so cera and all it depends
+  # on must build with it for any program that imports cera to use it (#262).
+  # The API behind it changes between Go releases.
+  simd:
+    runs-on: ubuntu-latest
+    env:
+      GOEXPERIMENT: simd
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: |
+          for t in linux/amd64 linux/arm64 js/wasm; do
+            echo "::group::$t"
+            GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build ./... || exit 1
+            echo "::endgroup::"
+          done
+      - name: Test
+        run: go test ./...
+
   # Every reader of untrusted structure, 60 s each (ADR 0010); the weekly
   # workflow fuzzes longer. Crashers land in testdata/fuzz and are kept as
   # regression inputs.
@@ -468,7 +490,7 @@ jobs:
   # The single required status check for main (see .github/rulesets).
   ci-ok:
     if: always()
-    needs: [lint, test, coverage, cross, fuzz, readerdiff, corpus, accuracy, bench, fyneform, gpu, cjk, system-fonts, cli]
+    needs: [lint, test, coverage, cross, simd, fuzz, readerdiff, corpus, accuracy, bench, fyneform, gpu, cjk, system-fonts, cli]
     runs-on: ubuntu-latest
     steps:
       - name: All jobs passed

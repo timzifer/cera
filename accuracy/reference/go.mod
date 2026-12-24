@@ -15,7 +15,7 @@ require (
 	github.com/ebitengine/purego v0.10.1 // indirect
 	github.com/go-images/jpeg v0.3.0 // indirect
 	github.com/go-images/jpeg2000 v0.14.0 // indirect
-	github.com/go-simd/highway v0.0.13 // indirect
+	github.com/go-simd/highway v0.0.17 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jolestar/go-commons-pool/v2 v2.1.2 // indirect
 	github.com/klippa-app/go-pdfium v1.21.1 // indirect

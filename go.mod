@@ -14,6 +14,6 @@ require (
 )
 
 require (
-	github.com/go-simd/highway v0.0.13 // indirect
-	golang.org/x/sys v0.44.0 // indirect
+	github.com/go-simd/highway v0.0.17 // indirect
+	golang.org/x/sys v0.46.0 // indirect
 )
