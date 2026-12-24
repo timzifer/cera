@@ -1,12 +1,12 @@
 package cera
 
 import (
+	"github.com/timzifer/forma/segment"
 	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/go-opentype/opentype"
 	"github.com/timzifer/cera/internal/pdf"
 )
 
@@ -85,14 +85,6 @@ type encoder struct {
 	used []*fallbackFont // the fallback fonts the appearance shows text with
 }
 
-// genGlyph is how an encoder shows a character: with code of its own font,
-// or with a glyph of a fallback font.
-type genGlyph struct {
-	fb   *fallbackFont
-	code uint16
-	adv  float64 // in em
-}
-
 // own returns the code of r in the encoder's own font.
 func (e *encoder) own(r rune) (byte, bool) {
 	enc := e.f.encoding()
@@ -103,50 +95,15 @@ func (e *encoder) own(r rune) (byte, bool) {
 	return c, ok
 }
 
-// encodes reports whether the encoder's own font has every character of s.
+// encodes reports whether the encoder's own font has every character of s
+// that shows.
 func (e *encoder) encodes(s string) bool {
 	for _, r := range s {
-		if _, ok := e.own(r); !ok {
+		if _, ok := e.own(r); !ok && !ignorable(r) {
 			return false
 		}
 	}
 	return true
-}
-
-// glyph returns how r is shown: as '?' when no font has it.
-func (e *encoder) glyph(r rune) genGlyph {
-	if fb := e.prim; fb != nil {
-		gid, ok := fb.glyph(r)
-		if !ok && (r == '\t' || r == 0xa0) {
-			gid, ok = fb.glyph(' ')
-		}
-		if !ok {
-			if fb, gid, ok := e.d.fallbackGlyph(r); ok {
-				return genGlyph{fb: fb, code: uint16(gid), adv: fb.advance(gid)}
-			}
-			e.fonts.missing(r)
-			gid = 0
-		}
-		return genGlyph{fb: fb, code: uint16(gid), adv: fb.advance(gid)}
-	}
-	c, ok := e.own(r)
-	if !ok {
-		if fb, gid, ok := e.d.fallbackGlyph(r); ok {
-			return genGlyph{fb: fb, code: uint16(gid), adv: fb.advance(gid)}
-		}
-		e.fonts.missing(r)
-		c = e.f.encoding()['?']
-	}
-	return genGlyph{code: uint16(c), adv: e.f.advance(int(c))}
-}
-
-// width returns the width of s in em.
-func (e *encoder) width(s string) float64 {
-	w := 0.0
-	for _, r := range s {
-		w += e.glyph(r).adv
-	}
-	return w
 }
 
 // selectFont makes fb, or the encoder's own font for nil, the font of the
@@ -365,7 +322,7 @@ func (d *Document) widgetContent(cw csw, w *Widget, v Value, W, H float64, fonts
 		}
 		multi := f.Flags&FfMultiline != 0
 		if !multi {
-			text = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(text)
+			text = toSpace.Replace(text)
 		}
 		e := d.genFont(w, []string{text}, fonts)
 		clipBox(&cw, inner)
@@ -536,49 +493,6 @@ func lineHeight(e *encoder) (asc, desc float64) {
 	return asc, desc
 }
 
-// show appends the text s of e at (x, y), a move from the start of the
-// line as Td makes it. Each stretch of s that another font shows is a
-// string of its own, placed by the widths the encoder measured, so that
-// the line is as long as it was laid out whatever widths a font declares;
-// the start of the line is then put back to (x, y).
-func show(w *csw, e *encoder, s string, x, y float64) {
-	w.pt(x, y)
-	w.op("Td")
-	const hex = "0123456789ABCDEF"
-	*w = append(*w, '<')
-	font, start := e.cur, len(*w) // of the string being written
-	at, moved := 0.0, 0.0         // the pen and the start of the line, from x
-	for _, r := range s {
-		g := e.glyph(r)
-		if g.fb != font {
-			if len(*w) == start {
-				*w = (*w)[:start-1] // nothing in it
-			} else {
-				w.op("> Tj")
-			}
-			e.selectFont(w, g.fb)
-			if at != moved {
-				w.pt(at-moved, 0)
-				w.op("Td")
-				moved = at
-			}
-			*w = append(*w, '<')
-			font, start = g.fb, len(*w)
-		}
-		if g.fb != nil {
-			e.fonts.used(g.fb, opentype.GlyphIndex(g.code), r)
-			*w = append(*w, hex[g.code>>12], hex[g.code>>8&15])
-		}
-		*w = append(*w, hex[g.code>>4&15], hex[g.code&15])
-		at += g.adv * e.size
-	}
-	w.op("> Tj")
-	if moved != 0 {
-		w.pt(-moved, 0)
-		w.op("Td")
-	}
-}
-
 // beginText starts a text object in font e at size with colour tc.
 func beginText(w *csw, e *encoder, size float64, tc []float64) {
 	w.op("BT")
@@ -592,7 +506,8 @@ func beginText(w *csw, e *encoder, size float64, tc []float64) {
 func textLine(w *csw, e *encoder, tc []float64, s string, r Rect, size float64, al Align) {
 	asc, desc := lineHeight(e)
 	avail := r.Dx() - 2*textPad
-	tw := e.width(s)
+	l := e.line(s)
+	tw := l.width
 	if size <= 0 {
 		size = (r.Dy() - 2) / (asc - desc)
 		if tw > 0 && tw*size > avail {
@@ -603,7 +518,8 @@ func textLine(w *csw, e *encoder, tc []float64, s string, r Rect, size float64, 
 	y := r.Y0 + (r.Dy()-(asc-desc)*size)/2 - desc*size
 	x := alignX(r, tw*size, al)
 	beginText(w, e, size, tc)
-	show(w, e, s, x, y)
+	show(w, e, l, x, y)
+	l.release()
 	w.op("ET")
 }
 
@@ -639,51 +555,16 @@ func combLine(w *csw, e *encoder, tc []float64, s string, r Rect, size float64, 
 	y := r.Y0 + (r.Dy()-(asc-desc)*size)/2 - desc*size
 	beginText(w, e, size, tc)
 	px, py := 0.0, 0.0
-	i := 0
-	for _, ch := range s {
-		if i >= n {
-			break
-		}
-		cs := string(ch)
-		x := r.X0 + (float64(i)+0.5)*cell - e.width(cs)*size/2
-		show(w, e, cs, x-px, y-py) // Td moves relative to the line start
+	for i := 0; i < n && s != ""; i++ {
+		k := segment.NextGrapheme(s)
+		l := e.line(s[:k])
+		s = s[k:]
+		x := r.X0 + (float64(i)+0.5)*cell - l.width*size/2
+		show(w, e, l, x-px, y-py) // Td moves relative to the line start
+		l.release()
 		px, py = x, y
-		i++
 	}
 	w.op("ET")
-}
-
-// wrap breaks s into lines no wider than width em at size 1.
-func wrap(e *encoder, s string, width float64) []string {
-	var lines []string
-	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
-	for _, para := range strings.Split(s, "\n") {
-		line := ""
-		for _, word := range strings.Split(para, " ") {
-			cand := word
-			if line != "" {
-				cand = line + " " + word
-			}
-			if e.width(cand) <= width || line == "" && e.width(word) <= width {
-				line = cand
-				continue
-			}
-			if line != "" {
-				lines = append(lines, line)
-			}
-			// A word wider than the line is broken between characters.
-			line = ""
-			for _, ch := range word {
-				if line != "" && e.width(line+string(ch)) > width {
-					lines = append(lines, line)
-					line = ""
-				}
-				line += string(ch)
-			}
-		}
-		lines = append(lines, line)
-	}
-	return lines
 }
 
 // textBlock draws s wrapped into r from the top; size 0 starts at 12
@@ -695,9 +576,10 @@ func textBlock(w *csw, e *encoder, tc []float64, s string, r Rect, size float64,
 	if auto {
 		size = 12
 	}
-	var lines []string
+	text := e.block(s)
+	var lines []lineRange
 	for {
-		lines = wrap(e, s, avail/size)
+		lines = text.wrap(avail / size)
 		if !auto || size <= 4 || float64(len(lines))*(asc-desc)*size <= r.Dy()-2*textPad {
 			break
 		}
@@ -707,12 +589,14 @@ func textBlock(w *csw, e *encoder, tc []float64, s string, r Rect, size float64,
 	y := r.Y1 - textPad - asc*size
 	beginText(w, e, size, tc)
 	px, py := 0.0, 0.0
-	for _, l := range lines {
+	for _, lr := range lines {
 		if y+asc*size < r.Y0 {
 			break
 		}
-		x := alignX(r, e.width(l)*size, al)
+		l := lr.line()
+		x := alignX(r, l.width*size, al)
 		show(w, e, l, x-px, y-py)
+		l.release()
 		px, py = x, y
 		y -= lead
 	}
@@ -742,7 +626,9 @@ func listRows(w *csw, e *encoder, tc []float64, f *Field, v Value, r Rect, size 
 			w.op("re f")
 		}
 		beginText(w, e, size, tc)
-		show(w, e, f.Options[i].Text, alignX(r, e.width(f.Options[i].Text)*size, al), y-desc*size)
+		l := e.line(f.Options[i].Text)
+		show(w, e, l, alignX(r, l.width*size, al), y-desc*size)
+		l.release()
 		w.op("ET")
 	}
 }

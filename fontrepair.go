@@ -2,13 +2,64 @@ package cera
 
 import (
 	"encoding/binary"
+	"errors"
 	"slices"
-	"strconv"
 )
 
+// soundSFNT returns a TrueType or OpenType program whose tables agree with
+// each other: data itself, or what repairSFNT makes of it. A program that
+// lacks tables or cannot be repaired is an error, and a stand-in draws the
+// text: forma reads such a program too, but gives what is left of it.
+func soundSFNT(data []byte) ([]byte, error) {
+	s := &sfnt{data: data}
+	if len(data) < 12 {
+		return nil, errUnsound
+	}
+	switch s.u32(0) {
+	case 0x00010000, 0x74727565, 0x4F54544F: // "true", "OTTO"
+	default:
+		return nil, errUnsound
+	}
+	s.readDirectory()
+	sound := !s.changed && s.sound()
+	if c := s.table("cmap"); sound && (c == nil || s.cmapAt(c.off, c.n)) {
+		return data, nil
+	}
+	if fixed, ok := repairSFNT(data); ok {
+		s = &sfnt{data: fixed}
+		if s.readDirectory(); !s.changed && s.sound() {
+			return fixed, nil
+		}
+	}
+	if sound {
+		return data, nil // only the characters are in doubt
+	}
+	return nil, errUnsound
+}
+
+var errUnsound = errors.New("cera: the tables of the font program do not agree")
+
+// sound reports whether the tables that glyphs come from are there, and as
+// long as they have to be.
+func (s *sfnt) sound() bool {
+	has := func(tag string, n int) bool {
+		t := s.table(tag)
+		return t != nil && t.n >= n
+	}
+	glyphs := s.numGlyphs()
+	if !has("head", 54) || !has("hhea", 36) || glyphs == 0 {
+		return false
+	}
+	head := s.table("head").off
+	format, pairs := s.u16(head+50), s.u16(s.table("hhea").off+34)
+	if s.u16(head+18) == 0 || format > 1 || pairs == 0 || pairs > glyphs || !has("hmtx", 4*pairs+2*(glyphs-pairs)) {
+		return false
+	}
+	return has("CFF ", 4) || has("CFF2", 4) || has("glyf", 0) && has("loca", (glyphs+1)*(2<<format))
+}
+
 // repairSFNT repairs the defects of embedded TrueType and OpenType
-// programs that opentype.Parse rejects while PDFium, MuPDF and pdf.js draw
-// the font. Writers of PDF subsets get the bookkeeping of a program wrong
+// programs that PDFium, MuPDF and pdf.js draw all the same. Writers of PDF subsets get the bookkeeping of a program wrong
 // far more often than its outlines, so each repair makes the tables agree
 // with each other again and leaves the outlines as they are:
 //
@@ -24,7 +75,7 @@ import (
 //     glyphs are added as empty ones;
 //   - more metric pairs than glyphs are cut to the glyph count, and an hmtx
 //     or vmtx table that stops after its (advance, side bearing) pairs gets
-//     the missing side bearings as zero (Windows' printer drivers embed such
+//     the missing side bearings from the glyphs (Windows' printer drivers embed such
 //     subsets, TTE…t00, and Arial or Times New Roman under their own names);
 //   - a format 6 cmap subtable is cut to the entries its table holds.
 //
@@ -374,8 +425,33 @@ func (s *sfnt) fixMetrics(header, metrics string) {
 		return
 	}
 	full := make([]byte, need)
-	copy(full, s.data[mt.off:mt.off+mt.n])
+	have := copy(full, s.data[mt.off:mt.off+mt.n]) &^ 1
+	if metrics == "hmtx" {
+		for g := pairs + (have-4*pairs)/2; g < n; g++ {
+			binary.BigEndian.PutUint16(full[4*pairs+2*(g-pairs):], uint16(s.xMin(g)))
+		}
+	}
 	s.place(mt, full)
+}
+
+// xMin is the left side of the box of a TrueType glyph, 0 for none: a side
+// bearing that leaves the glyph where it is.
+func (s *sfnt) xMin(gid int) int {
+	l, g, h := s.table("loca"), s.table("glyf"), s.table("head")
+	if l == nil || g == nil || h == nil || h.n < 54 {
+		return 0
+	}
+	at, next := 0, 0
+	switch format := s.u16(h.off + 50); {
+	case format == 0 && 2*gid+4 <= l.n:
+		at, next = 2*s.u16(l.off+2*gid), 2*s.u16(l.off+2*gid+2)
+	case format == 1 && 4*gid+8 <= l.n:
+		at, next = int(s.u32(l.off+4*gid)), int(s.u32(l.off+4*gid+4))
+	}
+	if at < 0 || next < at+10 || next > g.n {
+		return 0
+	}
+	return s.u16(g.off + at + 2)
 }
 
 // fixCmap cuts format 6 subtables to the entries the cmap table holds.
@@ -424,7 +500,7 @@ func (s *sfnt) writeDirectory() {
 
 // firstOfCollection returns the first font of a TrueType collection
 // ("ttcf") as a program of its own. Some writers embed a whole .ttc as
-// FontFile2; opentype.Parse reads only single fonts. The tables of a
+// FontFile2; the repairs work on single fonts. The tables of a
 // collection are placed from the start of the file, so the first font's
 // table directory is written in front of the whole collection with its
 // offsets moved past itself. It returns false when data is no collection
@@ -456,224 +532,8 @@ func firstOfCollection(data []byte) ([]byte, bool) {
 	return out, true
 }
 
-// repairCFF rewrites the real operands of a CFF program's DICTs that do
-// not read as a number (an empty one, a lone minus sign) as zero, the value
-// FreeType and pdf.js give them, and drops the bytes of Private DICTs that
-// start no operand (dropReserved); opentype.ParseCFF rejects the whole
-// program for either. Each DICT keeps its length, so no offset moves. The
-// DICTs are the Top DICT, the Font DICTs of a CID-keyed program and their
-// Private DICTs. It returns false when there is nothing to rewrite.
-func repairCFF(data []byte) ([]byte, bool) {
-	if len(data) < 4 || data[0] != 1 {
-		return nil, false
-	}
-	b := append([]byte(nil), data...)
-	_, p, ok := cffIndex(b, int(b[2])) // Name INDEX
-	if !ok {
-		return nil, false
-	}
-	tops, _, ok := cffIndex(b, p)
-	if !ok || len(tops) == 0 {
-		return nil, false
-	}
-	changed := false
-	fix := func(dict []byte) {
-		if zeroBadReals(dict) {
-			changed = true
-		}
-		// The Private DICT: size and offset.
-		if v := cffDict(dict)[18]; len(v) == 2 {
-			size, off := int(v[0]), int(v[1])
-			if size > 0 && off > 0 && off+size <= len(b) {
-				priv := b[off : off+size]
-				if dropReserved(priv) {
-					changed = true
-				}
-				if zeroBadReals(priv) {
-					changed = true
-				}
-			}
-		}
-	}
-	fix(tops[0])
-	if off, ok := cffOffset(cffDict(tops[0]), 1236, b); ok { // FDArray
-		if fds, _, ok := cffIndex(b, off); ok {
-			for _, fd := range fds {
-				fix(fd)
-			}
-		}
-	}
-	return b, changed
-}
-
-// zeroBadReals rewrites, in place, the real operands of a DICT that do
-// not read as a number as zeros of the same length.
-func zeroBadReals(d []byte) bool {
-	changed := false
-	for i := 0; i < len(d); {
-		c := d[i]
-		switch {
-		case c == 12:
-			i += 2
-		case c <= 21 || (c >= 32 && c <= 246):
-			i++
-		case c == 28:
-			i += 3
-		case c == 29:
-			i += 5
-		case c >= 247 && c <= 254:
-			i += 2
-		case c == 30:
-			_, n := cffReal(d[i+1:])
-			if n == 0 {
-				return changed
-			}
-			if !realReads(d[i+1 : i+1+n]) {
-				for k := i + 1; k < i+n; k++ {
-					d[k] = 0x00
-				}
-				d[i+n] = 0x0f
-				changed = true
-			}
-			i += 1 + n
-		default:
-			return changed
-		}
-	}
-	return changed
-}
-
-// realReads reports whether the nibbles of a real operand read as a
-// number.
-func realReads(b []byte) bool {
-	var s []byte
-	for _, c := range b {
-		for _, nib := range [2]byte{c >> 4, c & 15} {
-			switch {
-			case nib <= 9:
-				s = append(s, '0'+nib)
-			case nib == 10:
-				s = append(s, '.')
-			case nib == 11:
-				s = append(s, 'E')
-			case nib == 12:
-				s = append(s, 'E', '-')
-			case nib == 14:
-				s = append(s, '-')
-			case nib == 15:
-				_, err := strconv.ParseFloat(string(s), 64)
-				return err == nil
-			}
-		}
-	}
-	return false
-}
-
-// repairPFB repairs a Type 1 program in PFB segments whose last segment
-// runs past the end of the data (writers cut off the trailer of zeros and
-// cleartomark): each segment is cut to the bytes there are, and the end
-// marker added. It returns false for data that is no PFB or needs no
-// repair.
-func repairPFB(data []byte) ([]byte, bool) {
-	var out []byte
-	changed := false
-	for p := 0; ; {
-		if p+2 > len(data) || data[p] != 0x80 {
-			return nil, false
-		}
-		kind := data[p+1]
-		if kind == 3 {
-			break
-		}
-		if kind != 1 && kind != 2 || p+6 > len(data) {
-			return nil, false
-		}
-		n := int64(binary.LittleEndian.Uint32(data[p+2:]))
-		end := false
-		if avail := int64(len(data) - p - 6); n > avail {
-			n, end, changed = avail, true, true
-		}
-		if n > 0 {
-			seg := []byte{0x80, kind, 0, 0, 0, 0}
-			binary.LittleEndian.PutUint32(seg[2:], uint32(n))
-			out = append(append(out, seg...), data[p+6:p+6+int(n)]...)
-		}
-		p += 6 + int(n)
-		if end || p == len(data) {
-			changed = changed || p == len(data)
-			break
-		}
-	}
-	if !changed {
-		return nil, false
-	}
-	return append(out, 0x80, 3), true
-}
-
 // isCFF reports data that starts with the header of a CFF program, as some
 // writers embed one as FontFile instead of FontFile3.
 func isCFF(data []byte) bool {
 	return len(data) >= 4 && data[0] == 1 && data[1] == 0 && data[2] >= 4 && data[3] >= 1 && data[3] <= 4
-}
-
-// dropReserved rewrites, in place, a DICT that holds bytes no operand or
-// operator starts with (22–27, 31, 255): it is read as pdf.js reads it,
-// skipping them, and written again with filler entries of an operator no
-// reader knows (escape 39) in front, so it keeps its length and the
-// offsets that count from its start stay right. It returns false when the
-// DICT has no such byte or the filler does not fit.
-func dropReserved(d []byte) bool {
-	var kept []byte
-	dropped := false
-	for i := 0; i < len(d); {
-		c := d[i]
-		n := 1
-		switch {
-		case c == 12:
-			n = 2
-		case c == 28:
-			n = 3
-		case c == 29:
-			n = 5
-		case c >= 247 && c <= 254:
-			n = 2
-		case c == 30:
-			_, m := cffReal(d[i+1:])
-			if m == 0 {
-				return false
-			}
-			n = 1 + m
-		case c <= 21 || (c >= 32 && c <= 246):
-		default:
-			dropped = true
-			i++
-			continue
-		}
-		if i+n > len(d) {
-			return false
-		}
-		kept = append(kept, d[i:i+n]...)
-		i += n
-	}
-	gap := len(d) - len(kept)
-	if !dropped || gap < 3 {
-		return false
-	}
-	var fill []byte
-	for gap > 0 {
-		switch gap {
-		case 4:
-			fill = append(fill, 247, 0, 12, 39)
-			gap = 0
-		case 5:
-			fill = append(fill, 28, 0, 0, 12, 39)
-			gap = 0
-		default:
-			fill = append(fill, 139, 12, 39)
-			gap -= 3
-		}
-	}
-	copy(d, fill)
-	copy(d[len(fill):], kept)
-	return true
 }

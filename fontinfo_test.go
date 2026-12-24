@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-opentype/fonts/arimo"
 	"github.com/timzifer/cera/internal/testpdf"
+	"github.com/timzifer/forma/fonts/arimo"
 )
 
 // TestFonts lists the fonts the pages show text in: embedded or not,

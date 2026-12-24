@@ -2,7 +2,7 @@
 package korea1
 
 import (
-	"github.com/go-opentype/fonts/notosanskr"
+	"github.com/timzifer/forma/fonts/cjk/notosanskr"
 
 	"github.com/timzifer/cera/fonts/cjk"
 )

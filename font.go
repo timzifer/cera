@@ -1,12 +1,15 @@
 package cera
 
 import (
+	"encoding/binary"
 	"sync"
 	"sync/atomic"
+	"unicode"
 
-	"github.com/go-opentype/opentype"
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/pdffont"
+	"github.com/timzifer/forma/font"
+	"github.com/timzifer/stilus"
 
 	"github.com/timzifer/cera/internal/cmap"
 	"github.com/timzifer/cera/internal/stdfont"
@@ -14,7 +17,7 @@ import (
 
 // Fonts split the work as the spec's layers do: internal/pdffont reads what
 // the document says about a font (codes, widths, encodings, ToUnicode), and
-// go-opentype/opentype reads the embedded program (TrueType, CFF, Type 1)
+// forma/font reads the embedded program (TrueType, CFF, Type 1)
 // that the outlines come from. cera keeps each outline once per font, as a
 // Path in em units, and hands it to the device; the raster device caches
 // what it draws of it (see glyphcache.go).
@@ -32,18 +35,11 @@ type Font struct {
 	kind             string
 	subset, embedded bool
 
-	// program is the embedded font program or a stand-in, face the handle
-	// its outlines are read through (not safe for concurrent use; guarded
-	// by mu). Outlines come in font units; perEm scales them to em.
-	program *opentype.Font
-	face    *opentype.Face
+	// program is the embedded font program or a stand-in. Outlines come in
+	// font units, what a FontMatrix does besides scaling done; perEm
+	// scales them to em.
+	program *font.Font
 	perEm   float64
-	// fdScales replaces perEm per glyph for a CID-keyed CFF program that
-	// gives its FontMatrix in the FDArray (cffcid.go).
-	fdScales *cffFDScales
-	// shear is the linear part of the program's FontMatrix when it does
-	// more than scale (fontmatrix.go); it replaces perEm.
-	shear *[4]float64
 	// substituted says the program is a stand-in for one the document
 	// does not carry (from a FontProvider or built in); bad that the
 	// document carries one cera cannot read.
@@ -82,9 +78,8 @@ type Font struct {
 	vertical bool
 	dw2      vmetric
 	w2       map[int]vmetric
-	// gsub finds vertical glyph forms ('vert'); vert caches them (f.mu).
-	gsub *opentype.GSUB
-	vert map[opentype.GlyphIndex]opentype.GlyphIndex
+	// vert caches the vertical glyph forms of the program (f.mu).
+	vert map[font.GID]font.GID
 	// ascent and descent are em fractions, for text boxes.
 	ascent, descent float64
 
@@ -93,7 +88,7 @@ type Font struct {
 	// nil entry is a glyph the program does not have (or an empty one).
 	// Paths are never modified once stored, so devices may read them from
 	// any goroutine.
-	outlines map[opentype.GlyphIndex]*Path
+	outlines map[font.GID]*Path
 	// builtinBase says the codes of a simple font are the program's own:
 	// a symbolic Type 1 or CFF program and no /Encoding at all, so the
 	// built-in encoding comes before StandardEncoding (PDF 2.0 9.6.5.2,
@@ -104,9 +99,6 @@ type Font struct {
 	// gids caches the glyph index of each code of a simple font (-1 = not
 	// yet looked up).
 	gids [256]int32
-	// postNames are the glyph names of a TrueType program's 'post' table,
-	// read on first use when it has no cmap (nil until then).
-	postNames map[string]opentype.GlyphIndex
 	// procs are the decoded glyph procedures of a Type 3 font, by name.
 	procs map[string][]byte
 
@@ -193,11 +185,11 @@ func (d *Document) font(o pdf.Object) *Font {
 	return f
 }
 
-func (d *Document) loadFont(dict pdf.Dict) *Font { return d.loadFontWith(dict, "", nil) }
+func (d *Document) loadFont(dict pdf.Dict) *Font { return d.loadFontWith(dict, nil) }
 
-// loadFontWith is loadFont with the program data, of key, in place of the
-// one the font embeds, when data is not nil.
-func (d *Document) loadFontWith(dict pdf.Dict, key pdf.Name, data []byte) *Font {
+// loadFontWith is loadFont with program in place of the one the font
+// embeds, when it is not nil.
+func (d *Document) loadFontWith(dict pdf.Dict, program *font.Font) *Font {
 	pf := pdffont.Read(d.r, dict)
 	f := &Font{id: fontIDs.Add(1), pdf: pf, ascent: 0.8, descent: -0.2}
 	for i := range f.gids {
@@ -220,19 +212,11 @@ func (d *Document) loadFontWith(dict pdf.Dict, key pdf.Name, data []byte) *Font 
 	if !f.composite() {
 		f.std = stdAlphabet(f.name)
 	}
-	ok := data != nil
-	if !ok {
-		key, data, ok = pf.Program()
-	}
-	if ok {
+	if program != nil {
+		f.attach(program)
+	} else if key, data, ok := pf.Program(); ok {
 		if p, err := readProgram(key, data); err == nil {
 			f.attach(p)
-			if key == "FontFile3" {
-				f.fdScales = readCFFFDScales(data)
-			}
-			if m, ok := fontShear(string(key), data); ok {
-				f.shear = &m
-			}
 		} else {
 			f.bad = true
 		}
@@ -244,9 +228,6 @@ func (d *Document) loadFontWith(dict pdf.Dict, key pdf.Name, data []byte) *Font 
 		d.resolve(dict.Get("Encoding")).IsNull() {
 		f.builtinBase = true
 	}
-	if f.vertical && f.program != nil {
-		f.gsub = f.program.GSUB()
-	}
 	if f.program != nil && !f.composite() && f.pdf.Symbolic() {
 		// A symbolic font's codes are its own; what the program calls
 		// them is the best text there is for codes the document does not
@@ -255,7 +236,7 @@ func (d *Document) loadFontWith(dict pdf.Dict, key pdf.Name, data []byte) *Font 
 			f.mu.Lock()
 			gid := f.glyphIndex(code)
 			f.mu.Unlock()
-			if name, ok := f.program.GlyphName(gid); ok {
+			if name := f.program.GlyphName(gid); name != "" && !isTrueType(f.program) {
 				return pdffont.TextOfGlyphName(name)
 			}
 			return "", false
@@ -264,86 +245,53 @@ func (d *Document) loadFontWith(dict pdf.Dict, key pdf.Name, data []byte) *Font 
 	return f
 }
 
-func (f *Font) attach(p *opentype.Font) {
+func (f *Font) attach(p *font.Font) {
 	f.program = p
 	f.perEm = float64(p.UnitsPerEm())
-	if !(f.perEm > 0) {
-		f.perEm = 1000
-	}
-	f.face = p.NewFace(p.UnitsPerEm())
 	f.lineMetrics(p)
 }
 
 // lineMetrics takes the ascent and descent of p, when they are sane.
-func (f *Font) lineMetrics(p *opentype.Font) {
-	em := float64(p.UnitsPerEm())
-	if !(em > 0) {
-		em = 1000
+// A program without tables does not say; its lines are an em high.
+func (f *Font) lineMetrics(p *font.Font) {
+	a, dsc := 1.0, 0.0
+	if t := p.Table("hhea"); len(t) >= 8 {
+		em := float64(p.UnitsPerEm())
+		a = float64(int16(binary.BigEndian.Uint16(t[4:]))) / em
+		dsc = float64(int16(binary.BigEndian.Uint16(t[6:]))) / em
 	}
-	if a, dsc := float64(p.Ascent())/em, float64(p.Descent())/em; a > 0 && a < 2 && dsc <= 0 && dsc > -1 {
+	if a > 0 && a < 2 && dsc <= 0 && dsc > -1 {
 		f.ascent, f.descent = a, dsc
 	}
 }
 
 // readProgram decodes an embedded font program. FontFile is a Type 1
 // program (or, from some writers, a bare CFF one), FontFile2 TrueType,
-// FontFile3 a bare CFF program or a whole OpenType font. Programs the
-// parsers reject are read again repaired where a repair is known
-// (fontrepair.go).
-func readProgram(key pdf.Name, data []byte) (*opentype.Font, error) {
-	switch key {
-	case "FontFile":
-		if isCFF(data) {
-			return parseCFF(data)
+// FontFile3 a bare CFF program or a whole OpenType font.
+func readProgram(key pdf.Name, data []byte) (*font.Font, error) {
+	switch {
+	case key == "FontFile" && !isCFF(data):
+		return font.ParseType1(data)
+	case key != "FontFile2":
+		if p, err := parseSFNT(data); err == nil {
+			return p, nil
 		}
-		f, err := opentype.ParseType1(data)
-		if err != nil {
-			if fixed, ok := repairPFB(data); ok {
-				if g, err2 := opentype.ParseType1(fixed); err2 == nil {
-					return g, nil
-				}
-			}
-		}
-		return f, err
-	case "FontFile3":
-		if f, err := parseSFNT(data); err == nil {
-			return f, nil
-		}
-		return parseCFF(data)
+		return font.ParseCFF(data)
 	}
 	return parseSFNT(data)
 }
 
-// parseCFF parses a bare CFF program, again with its DICTs repaired
-// (repairCFF) when opentype.ParseCFF rejects it.
-func parseCFF(data []byte) (*opentype.Font, error) {
-	f, err := opentype.ParseCFF(data)
-	if err != nil {
-		if fixed, ok := repairCFF(data); ok {
-			if g, err2 := opentype.ParseCFF(fixed); err2 == nil {
-				return g, nil
-			}
-		}
-	}
-	return f, err
-}
-
-// parseSFNT parses a TrueType or OpenType program, the first font of a
-// collection (firstOfCollection), and again repaired (repairSFNT) when
-// opentype.Parse rejects it.
-func parseSFNT(data []byte) (*opentype.Font, error) {
+// parseSFNT parses a TrueType or OpenType program, repaired where a repair
+// is known (fontrepair.go).
+func parseSFNT(data []byte) (*font.Font, error) {
 	if first, ok := firstOfCollection(data); ok {
 		data = first
 	}
-	f, err := opentype.Parse(data)
+	data, err := soundSFNT(data)
 	if err != nil {
-		if fixed, ok := repairSFNT(data); ok {
-			if g, err2 := opentype.Parse(fixed); err2 == nil {
-				return g, nil
-			}
-		}
+		return nil, err
 	}
-	return f, err
+	return font.Parse(data)
 }
 
 // advance returns how far the pen moves for code (a CID for a composite
@@ -353,7 +301,7 @@ func parseSFNT(data []byte) (*opentype.Font, error) {
 // Courier).
 func (f *Font) advance(code int) float64 {
 	if f.glyphWidths {
-		return float64(f.program.GlyphAdvance(opentype.GlyphIndex(code))) / f.perEm
+		return float64(f.program.Advance(font.GID(code))) / f.perEm
 	}
 	if f.pdf.HasWidth(code) || !f.substituted || f.composite() {
 		return f.pdf.Width(code)
@@ -366,7 +314,7 @@ func (f *Font) advance(code int) float64 {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	w := float64(f.face.AdvanceIndex(f.glyphIndex(code))) / f.perEm
+	w := float64(f.program.Advance(f.glyphIndex(code))) / f.perEm
 	if f.stretch > 0 {
 		w *= f.stretch
 	}
@@ -375,7 +323,7 @@ func (f *Font) advance(code int) float64 {
 
 // glyph returns the glyph index and the outline (in em, nil if none) of a
 // code (a CID for a composite font).
-func (f *Font) glyph(code int) (gid opentype.GlyphIndex, outline *Path) {
+func (f *Font) glyph(code int) (gid font.GID, outline *Path) {
 	if f.program == nil {
 		return 0, nil
 	}
@@ -396,51 +344,56 @@ func (f *Font) glyph(code int) (gid opentype.GlyphIndex, outline *Path) {
 	if target > 0 {
 		// Drawn to the AFM width (or the document's), as the other
 		// stand-ins are metric-compatible by design.
-		if a := float64(f.face.AdvanceIndex(gid)) / f.perEm; a > 0 {
+		if a := float64(f.program.Advance(gid)) / f.perEm; a > 0 {
 			sx = min(max(target/a, 0.5), 2)
 		}
 	}
-	ux, uy := 1/f.perEm, 1/f.perEm
-	if f.fdScales != nil {
-		ux, uy = f.fdScales.scale(int(gid))
-	}
-	m := [4]float64{sx * ux, 0, 0, uy}
-	if f.shear != nil {
-		m = *f.shear
-		m[0], m[2] = sx*m[0], sx*m[2]
-	}
-	segs, ok := f.face.GlyphOutline(gid)
-	if ok && len(segs) > 0 {
-		if f.bolden > 0 {
-			segs = embolden(segs, f.bolden*f.perEm)
-		}
-		outline = segmentsPath(segs, m)
-	}
+	o := scratch.Get().(*font.Outline)
+	f.program.Outline(o, gid)
+	o.Embolden(float32(f.bolden * f.perEm))
+	outline = outlinePath(o, sx/f.perEm, 1/f.perEm)
+	scratch.Put(o)
 	if f.outlines == nil {
-		f.outlines = map[opentype.GlyphIndex]*Path{}
+		f.outlines = map[font.GID]*Path{}
 	}
 	f.outlines[gid] = outline
 	return gid, outline
 }
 
-// segmentsPath converts an outline in font units to a Path transformed by
-// m: x' = m[0]x + m[2]y, y' = m[1]x + m[3]y.
-func segmentsPath(segs []opentype.Segment, m [4]float64) *Path {
-	p := new(Path)
-	pt := func(q opentype.Point) (float32, float32) {
-		return float32(m[0]*q.X + m[2]*q.Y), float32(m[1]*q.X + m[3]*q.Y)
+// scratch holds outlines on their way to a Path.
+var scratch = sync.Pool{New: func() any { return new(font.Outline) }}
+
+// outlinePath converts an outline in font units to a Path scaled by sx and
+// sy, nil for an empty one.
+func outlinePath(o *font.Outline, sx, sy float64) *Path {
+	if len(o.Points) == 0 {
+		return nil
 	}
-	for _, g := range segs {
-		switch g.Op {
-		case opentype.SegMoveTo:
-			p.MoveTo(pt(g.P[0]))
-		case opentype.SegLineTo:
-			p.LineTo(pt(g.P[0]))
-		case opentype.SegQuadTo:
-			cx, cy := pt(g.P[0])
-			x, y := pt(g.P[1])
+	p := &Path{Verbs: make([]stilus.Verb, 0, len(o.Ops)), Points: make([]stilus.Point, 0, len(o.Points))}
+	pts := o.Points
+	at := func(i int) (float32, float32) {
+		return float32(sx * float64(pts[i].X)), float32(sy * float64(pts[i].Y))
+	}
+	for _, op := range o.Ops {
+		switch op {
+		case font.MoveTo:
+			p.MoveTo(at(0))
+			pts = pts[1:]
+		case font.LineTo:
+			p.LineTo(at(0))
+			pts = pts[1:]
+		case font.QuadTo:
+			cx, cy := at(0)
+			x, y := at(1)
 			p.QuadTo(cx, cy, x, y)
-		case opentype.SegClose:
+			pts = pts[2:]
+		case font.CubicTo:
+			ax, ay := at(0)
+			bx, by := at(1)
+			x, y := at(2)
+			p.CubicTo(ax, ay, bx, by, x, y)
+			pts = pts[3:]
+		case font.Close:
 			p.Close()
 		}
 	}
@@ -453,7 +406,7 @@ func segmentsPath(segs []opentype.Segment, m [4]float64) *Path {
 // glyphIndex works out which glyph of the program a code stands for (the
 // rules of the go-pdfkit/render M2 spike, measured on its corpus). f.mu is
 // held.
-func (f *Font) glyphIndex(code int) opentype.GlyphIndex {
+func (f *Font) glyphIndex(code int) font.GID {
 	if f.composite() {
 		return f.cidGlyph(code)
 	}
@@ -461,23 +414,23 @@ func (f *Font) glyphIndex(code int) opentype.GlyphIndex {
 		return 0
 	}
 	if g := f.gids[code]; g >= 0 {
-		return opentype.GlyphIndex(g)
+		return font.GID(g)
 	}
 	gid := f.simpleGlyphIndex(code)
 	f.gids[code] = int32(gid)
 	return gid
 }
 
-func (f *Font) simpleGlyphIndex(code int) opentype.GlyphIndex {
+func (f *Font) simpleGlyphIndex(code int) font.GID {
 	p := f.program
 	if f.stdGlyphs {
 		if g, ok := f.stdGlyph(code); ok {
-			return opentype.GlyphIndex(g.GID)
+			return font.GID(g.GID)
 		}
 		return 0
 	}
 	if f.builtinBase {
-		if gid, ok := p.GlyphIndexByCode(byte(code)); ok && gid != 0 {
+		if gid, ok := p.GlyphByCode(byte(code)); ok {
 			return gid
 		}
 	}
@@ -487,48 +440,79 @@ func (f *Font) simpleGlyphIndex(code int) opentype.GlyphIndex {
 		}
 	}
 	if name, ok := f.pdf.GlyphName(code); ok {
-		if gid, ok := p.GlyphIndexByName(name); ok && gid != 0 {
+		if gid := byName(p, name); gid != 0 {
 			return gid
 		}
 		if r, ok := pdffont.RuneOfGlyphName(name); ok {
-			if gid, ok := p.GlyphIndex(r); ok && gid != 0 {
+			if gid := p.Glyph(r); gid != 0 {
+				// A subset without a shape for the character, but with
+				// one where the Macintosh cmap has the code: the writer
+				// took its codes from there, whatever /Encoding says
+				// (borb 0343.pdf).
+				if !unicode.IsSpace(r) && isTrueType(p) && !draws(p, gid) {
+					if g, ok := p.GlyphByCode(byte(code)); ok && draws(p, g) {
+						return g
+					}
+				}
 				return gid
 			}
 		}
-		if !p.HasCharacterMap() && isTrueType(p) {
-			if f.postNames == nil {
-				f.postNames = postGlyphNames(p)
-			}
-			if gid, ok := f.postNames[name]; ok && gid != 0 {
+		if isTrueType(p) {
+			// The names of the 'post' table (PDF 2.0 9.6.5.4), or a
+			// program without a cmap in the order of the Macintosh.
+			if gid, _ := p.GlyphByName(name); gid != 0 {
 				return gid
 			}
-			if i, ok := macGlyphIndex()[name]; ok && i < p.NumGlyphs() {
-				return opentype.GlyphIndex(i)
+			if i, ok := macGlyphIndex()[name]; ok && !p.HasCharacters() && i < p.NumGlyphs() {
+				return font.GID(i)
 			}
 		}
 	}
 	if gid, ok := f.byChar(code); ok {
 		return gid
 	}
-	if gid, ok := p.GlyphIndexByCode(byte(code)); ok && gid != 0 {
+	if gid, ok := p.GlyphByCode(byte(code)); ok {
 		return gid
 	}
-	return opentype.GlyphIndex(code)
+	return font.GID(code)
+}
+
+// draws reports whether a glyph has a shape.
+func draws(p *font.Font, gid font.GID) bool {
+	o := scratch.Get().(*font.Outline)
+	defer scratch.Put(o)
+	p.Outline(o, gid)
+	return len(o.Points) > 0
+}
+
+// byName returns the glyph a CFF or Type 1 program gives a name to, 0 if
+// it has none. The names of TrueType programs come after their characters.
+func byName(p *font.Font, name string) font.GID {
+	if isTrueType(p) {
+		return 0
+	}
+	gid, _ := p.GlyphByName(name)
+	return gid
 }
 
 // isTrueType reports a program with TrueType outlines. Only those may be
 // read in the Macintosh glyph order: a Type 1 or CFF program without a
 // cmap keeps its glyphs in its own order and has its own encoding.
-func isTrueType(p *opentype.Font) bool {
-	_, ok := p.Table("glyf")
-	return ok
-}
+func isTrueType(p *font.Font) bool { return !p.CFF() }
 
 // byChar looks a code up as a character, then in the range reserved for a
-// symbolic font's own glyphs.
-func (f *Font) byChar(code int) (opentype.GlyphIndex, bool) {
+// symbolic font's own glyphs. The codes of a symbolic font are those of
+// the program's Macintosh cmap before that, whatever character the
+// Macintosh has there (PDF 2.0 9.6.5.4).
+func (f *Font) byChar(code int) (font.GID, bool) {
+	p := f.program
+	if f.pdf.Symbolic() && isTrueType(p) && !p.Symbolic() {
+		if gid, ok := p.GlyphByCode(byte(code)); ok {
+			return gid, true
+		}
+	}
 	for _, r := range [2]rune{rune(code), rune(0xF000 + code)} {
-		if gid, ok := f.program.GlyphIndex(r); ok && gid != 0 {
+		if gid := p.Glyph(r); gid != 0 {
 			return gid, true
 		}
 	}

@@ -8,7 +8,7 @@
 //	})
 //
 // The fonts are Noto Sans JP, SC and KR (SIL Open Font License), from
-// github.com/go-opentype/fonts. Each collection lives in a package of its
+// github.com/timzifer/forma/fonts/cjk. Each collection lives in a package of its
 // own (japan1, gb1, cns1, korea1), so a binary links only the fonts it
 // imports; they are large (10 to 18 MB each). This module is separate from
 // cera's so that no binary gets them without asking.

@@ -11,12 +11,11 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
-	"unicode/utf16"
 
-	"github.com/go-opentype/opentype"
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/pdfedit"
 	"github.com/timzifer/cera/internal/pdfwrite"
+	"github.com/timzifer/forma/font"
 	"github.com/timzifer/stilus"
 )
 
@@ -70,7 +69,7 @@ func (e *Editor) Draw(i int, over bool, draw func(c *Canvas)) error {
 	if err != nil {
 		return err
 	}
-	c := pageCanvas(w, h)
+	c := e.pageCanvas(w, h)
 	draw(c)
 	for len(c.stack) > 0 {
 		c.Restore()
@@ -129,7 +128,8 @@ type Canvas struct {
 	gs      []canvasGS
 	fonts   []*CanvasFont
 	fbs     []*fallbackFont
-	glyphs  map[*fallbackFont]map[opentype.GlyphIndex]rune
+	glyphs  map[*fallbackFont]map[uint16]bool
+	names   *glyphNames // of all canvases of the editor
 	images  []*CanvasImage
 	pages   []canvasPage
 	lacking bool
@@ -412,8 +412,8 @@ func (c *Canvas) DrawPage(src *Document, index int, r Rect) error {
 
 // DrawText draws s in font f at size, in col, from (x, y) on: the start of
 // its baseline. It returns the width of what it drew. The text is one
-// line, drawn character by character, left to right: there is no shaping,
-// no kerning and no reordering. A character f lacks is drawn in a fallback
+// line, shaped and put in the order it is read in, with the direction of its
+// first letter; the standard fonts have no kerning. A character f lacks is drawn in a fallback
 // font (Latin, Greek, Cyrillic), and as a question mark, or the glyph of
 // an embedded font for what it lacks, when that has none either.
 func (c *Canvas) DrawText(s string, x, y float64, f *CanvasFont, size float64, col color.Color) float64 {
@@ -436,9 +436,11 @@ func (c *Canvas) DrawText(s string, x, y float64, f *CanvasFont, size float64, c
 			c.fonts = append(c.fonts, f)
 		}
 	}
-	show(&c.cw, e, s, 0, 0)
+	l := e.line(s)
+	show(&c.cw, e, l, 0, 0)
 	c.cw.op("ET")
-	return e.width(s) * size
+	defer l.release()
+	return l.width * size
 }
 
 // Canvas hears what its text shows, to embed the fonts with it.
@@ -447,16 +449,15 @@ func (c *Canvas) helvetica() pdf.Object             { return pdf.Null }
 func (c *Canvas) fallback(*fallbackFont) pdf.Object { return pdf.Null }
 func (c *Canvas) missing(rune)                      { c.lacking = true }
 
-func (c *Canvas) used(fb *fallbackFont, gid opentype.GlyphIndex, r rune) {
+func (c *Canvas) used(fb *fallbackFont, gid uint16, s string) bool {
 	m := c.glyphs[fb]
 	if m == nil {
-		m = map[opentype.GlyphIndex]rune{}
+		m = map[uint16]bool{}
 		c.glyphs[fb] = m
 		c.fbs = append(c.fbs, fb)
 	}
-	if _, ok := m[gid]; !ok {
-		m[gid] = r
-	}
+	m[gid] = true
+	return c.names.name(fb, gid, s)
 }
 
 // CanvasFont is a font to draw text with: one of the standard 14 fonts,
@@ -496,9 +497,9 @@ func StandardFont(name string) (*CanvasFont, error) {
 // canvasFontID numbers the embedded fonts, for their names in resources.
 var canvasFontID atomic.Int64
 
-// NewCanvasFont returns the font of a TrueType or OpenType program, which
-// must have a Unicode character map. The file gets a subset of it with the
-// glyphs drawn. data is kept, and must not change. A variable font is
+// NewCanvasFont returns the font of a TrueType or OpenType program, also in
+// a WOFF or WOFF2 file. It must have a Unicode character map. The PDF file
+// gets a subset of it with the glyphs drawn. data is kept, and must not change. A variable font is
 // drawn as its default instance. OpenType fonts whose CFF outlines are
 // CID-keyed or variable (CFF2) cannot be used.
 func NewCanvasFont(data []byte) (*CanvasFont, error) {
@@ -507,10 +508,8 @@ func NewCanvasFont(data []byte) (*CanvasFont, error) {
 	if p == nil {
 		return nil, errors.New("cera: not a TrueType or OpenType font with a Unicode character map")
 	}
-	if fb.cff {
-		if _, err := p.SubsetCFF([]opentype.GlyphIndex{0}); err != nil {
-			return nil, fmt.Errorf("cera: %w", err)
-		}
+	if p.CIDKeyed() {
+		return nil, errors.New("cera: the CFF outlines of the font are CID-keyed")
 	}
 	fb.name = postScriptName(p)
 	fb.res = pdf.Name(fmt.Sprintf("CeraFont%d", canvasFontID.Add(1)))
@@ -519,32 +518,9 @@ func NewCanvasFont(data []byte) (*CanvasFont, error) {
 
 // postScriptName returns the PostScript name of a font program (name 6 of
 // its name table), as a file may spell it.
-func postScriptName(p *opentype.Font) string {
-	name := ""
-	if t, ok := p.Table("name"); ok && len(t) >= 6 {
-		n, strs := int(t[2])<<8|int(t[3]), int(t[4])<<8|int(t[5])
-		for i := 0; i < n && 6+12*(i+1) <= len(t) && name == ""; i++ {
-			rec := t[6+12*i:]
-			u16 := func(k int) int { return int(rec[k])<<8 | int(rec[k+1]) }
-			off, length := strs+u16(10), u16(8)
-			if u16(6) != 6 || off+length > len(t) {
-				continue
-			}
-			s := t[off : off+length]
-			switch u16(0) {
-			case 0, 3: // Unicode, Windows: UTF-16
-				units := make([]uint16, len(s)/2)
-				for k := range units {
-					units[k] = uint16(s[2*k])<<8 | uint16(s[2*k+1])
-				}
-				name = string(utf16.Decode(units))
-			case 1: // Macintosh
-				name = string(s)
-			}
-		}
-	}
+func postScriptName(p *font.Font) string {
 	var b []byte
-	for _, r := range name {
+	for _, r := range p.Name(6) {
 		if r > 0x20 && r < 0x7f && !bytes.ContainsRune([]byte("()<>[]{}/%#"), r) {
 			b = append(b, byte(r))
 		}
@@ -619,7 +595,8 @@ func (f *CanvasFont) Width(s string, size float64) float64 {
 // fractions of its size.
 func (f *CanvasFont) Metrics() (ascent, descent float64) {
 	if f.fb != nil {
-		return float64(f.fb.prog.Ascent()) / f.fb.perEm, float64(f.fb.prog.Descent()) / f.fb.perEm
+		m := f.fb.prog.Metrics()
+		return float64(m.Ascent) / f.fb.perEm, float64(m.Descent) / f.fb.perEm
 	}
 	if sf := f.font(); sf != nil {
 		return sf.Metrics()
@@ -747,8 +724,8 @@ func (cf *canvasForms) add(o pdf.Object) pdf.Object {
 }
 
 // pageCanvas returns a canvas of w by h points.
-func pageCanvas(w, h float64) *Canvas {
-	return &Canvas{w: w, h: h, cur: canvasState{opacity: 1, set: canvasGS{alpha: 1}}, glyphs: map[*fallbackFont]map[opentype.GlyphIndex]rune{}}
+func (e *Editor) pageCanvas(w, h float64) *Canvas {
+	return &Canvas{w: w, h: h, cur: canvasState{opacity: 1, set: canvasGS{alpha: 1}}, glyphs: map[*fallbackFont]map[uint16]bool{}, names: &e.names}
 }
 
 // drawPlan writes what was drawn on the pages: a form XObject for each
@@ -778,8 +755,8 @@ func (cf *canvasForms) form(c *Canvas, m Matrix) pdf.Ref {
 	}
 	for _, fb := range c.fbs {
 		fonts = append(fonts, pdf.Entry{Key: fb.res, Val: e.gen.fallback(fb)})
-		for gid, r := range c.glyphs[fb] {
-			e.gen.used(fb, gid, r)
+		for gid := range c.glyphs[fb] {
+			e.gen.used(fb, gid, "")
 		}
 	}
 	if len(fonts) > 0 {

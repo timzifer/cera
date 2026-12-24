@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-opentype/fonts/arimo"
+	"github.com/timzifer/forma/fonts/arimo"
 	"github.com/timzifer/stilus"
 )
 

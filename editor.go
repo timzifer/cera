@@ -127,6 +127,8 @@ type Editor struct {
 	// gen names the fonts of the appearances being written, while plan
 	// puts the result together.
 	gen *editFonts
+	// names are what the glyphs on the canvases stand for.
+	names glyphNames
 	// noAppearance leaves the appearance streams of annotations out, for
 	// tests that compare them with what the renderer draws without.
 	noAppearance bool
@@ -378,7 +380,7 @@ func (e *Editor) plan() pdfedit.Doc {
 		pdf.Entry{Key: "BaseFont", Val: pdf.Name("Helvetica").Object()},
 		pdf.Entry{Key: "Encoding", Val: pdf.Name("WinAnsiEncoding").Object()},
 	).Object()}
-	e.gen = &editFonts{objs: &doc.Objects}
+	e.gen = &editFonts{objs: &doc.Objects, names: e.names.clone()}
 	defer func() { e.gen = nil }()
 	doc.Patches = e.fieldPatches(&doc.Objects)
 	if e.base != nil {

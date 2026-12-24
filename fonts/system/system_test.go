@@ -41,7 +41,9 @@ func sfntTables(family, style, ps string, weight int, italic bool) map[string][]
 	if italic {
 		binary.BigEndian.PutUint16(os2[62:], 1)
 	}
-	return map[string][]byte{"name": append(name, strs...), "OS/2": os2, "head": make([]byte, 54)}
+	head := make([]byte, 54)
+	binary.BigEndian.PutUint16(head[18:], 1000)
+	return map[string][]byte{"name": append(name, strs...), "OS/2": os2, "head": head, "maxp": {0, 0, 0x50, 0, 0, 1}}
 }
 
 // sfnt writes fonts as one file: a font, or with several a collection.
@@ -163,7 +165,7 @@ func TestProvider(t *testing.T) {
 		t.Fatalf("the face of the collection is supplied as %q", prog[:min(len(prog), 4)])
 	}
 	write(t, dir, "again/face.ttf", prog)
-	if faces := readFaces(filepath.Join(dir, "again", "face.ttf")); len(faces) != 1 || faces[0].PostScript != "OtherSerif-Bold" || faces[0].Weight != 700 || faces[0].Family != "Other Serif" {
+	if faces := NewDirs(filepath.Join(dir, "again")).Faces(); len(faces) != 1 || faces[0].PostScript != "OtherSerif-Bold" || faces[0].Weight != 700 || faces[0].Family != "Other Serif" {
 		t.Errorf("read again, the face is %+v", faces)
 	}
 	if _, ok := p.Font(cera.FontRequest{Name: "Nothing"}); ok {
@@ -184,7 +186,7 @@ func TestProvider(t *testing.T) {
 func TestMachine(t *testing.T) {
 	p := New()
 	faces := p.Faces()
-	t.Logf("%d faces in %v", len(faces), p.dirs)
+	t.Logf("%d faces", len(faces))
 	families := map[string]bool{}
 	for _, f := range faces {
 		if f.Family == "" && f.PostScript == "" || f.Weight < 1 || f.Weight > 1000 {

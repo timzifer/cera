@@ -147,6 +147,8 @@ displayed page:
   in reading order, in lines and blocks; a ligature as its characters,
   `/ActualText` as the text of its glyphs, words broken across lines
   marked
+- Text cera writes — form fields, annotations, drawings on pages — is shaped
+  and broken into lines by the rules of Unicode, in both directions
 - Text extraction puts right-to-left text (Arabic, Hebrew) into logical
   order and gives the letters for presentation forms; lines, selection
   and columns follow the direction

@@ -1,6 +1,9 @@
 package cera
 
-import "math"
+import (
+	"math"
+	"strings"
+)
 
 // overlay returns the text redaction annotation a asks to be written over
 // its area, nil for none.
@@ -55,8 +58,8 @@ func (ov *redOverlay) write(w *csw, e *encoder) {
 	w.op("BT")
 	e.size = size
 	e.selectFont(w, nil)
-	line := func(s string, y float64) {
-		lw := e.width(s) * size
+	line := func(l *genLine, y float64) {
+		lw := l.width * size
 		x := r.X0 + pad
 		switch {
 		case ov.repeat:
@@ -67,19 +70,20 @@ func (ov *redOverlay) write(w *csw, e *encoder) {
 		}
 		w.matrix(Matrix{1, 0, 0, 1, x, y})
 		w.op("Tm")
-		show(w, e, s, 0, 0)
+		show(w, e, l, 0, 0)
 	}
 	if !ov.repeat {
-		line(ov.text, r.Y0+(r.Dy()-(asc-desc)*size)/2-desc*size)
+		line(e.line(ov.text), r.Y0+(r.Dy()-(asc-desc)*size)/2-desc*size)
 	} else {
 		// The text over and over, line by line from the top, to fill the
 		// rectangle.
 		s := ov.text
-		for n := 0; one > 0 && e.width(s)*size < r.Dx() && n < 1000; n++ {
-			s += " " + ov.text
+		if one > 0 {
+			s += strings.Repeat(" "+ov.text, min(int(r.Dx()/(one*size)), 1000))
 		}
+		l := e.line(s)
 		for y, n := r.Y1-pad-asc*size, 0; y+asc*size > r.Y0 && n < 1000; y, n = y-(asc-desc)*size, n+1 {
-			line(s, y)
+			line(l, y)
 		}
 	}
 	w.op("ET")

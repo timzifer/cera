@@ -3,6 +3,7 @@ package cera
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/color"
@@ -10,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-opentype/fonts/arimo"
 	"github.com/timzifer/cera/internal/stdfont"
 	"github.com/timzifer/cera/internal/testpdf"
+	"github.com/timzifer/forma/fonts/arimo"
 )
 
 // pixelAt returns the pixel of img, rendered at scale 2, at a point of the
@@ -616,5 +617,48 @@ func TestCanvasErrors(t *testing.T) {
 		if err := e.Update(&out); !errors.Is(err, want) {
 			t.Errorf("permissions %d: %v, want %v", perm, err, want)
 		}
+	}
+}
+
+// woffOf wraps a TrueType program in a WOFF file, without compression.
+func woffOf(ttf []byte) []byte {
+	be := binary.BigEndian
+	n := int(be.Uint16(ttf[4:]))
+	out := append([]byte("wOFF"), ttf[:4]...)
+	out = append(out, make([]byte, 36+20*n)...)
+	be.PutUint16(out[12:], uint16(n))
+	be.PutUint32(out[16:], uint32(len(ttf)))
+	for i := range n {
+		e := ttf[12+16*i:]
+		off, size := be.Uint32(e[8:]), be.Uint32(e[12:])
+		w := out[44+20*i:]
+		copy(w, e[:4])
+		be.PutUint32(w[4:], uint32(len(out)))
+		be.PutUint32(w[8:], size)
+		be.PutUint32(w[12:], size)
+		copy(w[16:20], e[4:8])
+		out = append(out, ttf[off:off+size]...)
+		for len(out)%4 != 0 {
+			out = append(out, 0)
+		}
+	}
+	be.PutUint32(out[8:], uint32(len(out)))
+	return out
+}
+
+func TestCanvasFontWOFF(t *testing.T) {
+	a, err := NewCanvasFont(arimo.TTF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewCanvasFont(woffOf(arimo.TTF))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x, y := a.Width("Web fonts", 10), b.Width("Web fonts", 10); x != y || x == 0 {
+		t.Errorf("%v wide, want %v", y, x)
+	}
+	if p := parseProgram(woffOf(arimo.TTF)); p == nil {
+		t.Error("a provider's WOFF file is not read")
 	}
 }

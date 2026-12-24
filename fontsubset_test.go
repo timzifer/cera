@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-opentype/fonts/arimo"
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/testpdf"
+	"github.com/timzifer/forma/fonts/arimo"
 )
 
 // manyGlyphCFF builds a bare CFF program of n glyphs (ISOAdobe charset,

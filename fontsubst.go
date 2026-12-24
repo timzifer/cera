@@ -5,16 +5,16 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"unsafe"
 
-	"github.com/go-opentype/fonts/arimo"
-	"github.com/go-opentype/fonts/cousine"
-	"github.com/go-opentype/fonts/tinos"
-	"github.com/go-opentype/opentype"
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/pdffont"
+	"github.com/timzifer/forma/fonts/arimo"
+	"github.com/timzifer/forma/fonts/cousine"
+	"github.com/timzifer/forma/fonts/tinos"
 
 	"github.com/timzifer/cera/internal/stdfont"
+	"github.com/timzifer/forma/font"
+	"github.com/timzifer/forma/woff"
 )
 
 // A PDF need not carry its fonts: the fourteen standard faces never are,
@@ -189,10 +189,10 @@ func (f *Font) substitute(d *Document) {
 	if p := d.fontProvider; p != nil {
 		if data, ok := p.Font(req); ok && len(data) > 0 {
 			if prog := parseProgram(data); prog != nil {
-				prog = atWeight(data, prog, req)
+				prog = atWeight(prog, req)
 				f.attach(prog)
 				f.substituted = true
-				f.byUnicode = f.composite() && !prog.IsCIDKeyed()
+				f.byUnicode = f.composite() && !prog.CIDKeyed()
 				return
 			}
 		}
@@ -219,91 +219,30 @@ func (f *Font) substitute(d *Document) {
 // the descriptor, 700 for a bold font and 400 for any other, within what
 // the axis has. An embedded variable font stays as it is: its writer
 // meant the default.
-//
-// Baking an instance is work — a quarter of a second for a CJK font — and
-// the result as large as the font, so the last few are kept, by the
-// program and the weight: the documents of a process share them where
-// the provider hands out the same bytes, as fonts/cjk does.
 
-// instanceKey tells the instances apart: the bytes of the program, by
-// where they are, and the weight.
-type instanceKey struct {
-	data   *byte
-	size   int
-	weight int
-}
-
-type instanceEntry struct {
-	once sync.Once
-	prog *opentype.Font
-}
-
-// maxInstances is how many instances of variable fonts are kept.
-const maxInstances = 8
-
-var instances struct {
-	sync.Mutex
-	m     map[instanceKey]*instanceEntry
-	order []instanceKey // oldest first
-}
-
-// atWeight returns the program p, parsed from data, at the weight req asks
-// for: p itself unless it is a variable font whose default is another.
-func atWeight(data []byte, p *opentype.Font, req FontRequest) *opentype.Font {
-	want := 400.0
+// atWeight returns the program p at the weight req asks for: p itself
+// unless it is a variable font.
+func atWeight(p *font.Font, req FontRequest) *font.Font {
+	want := 400
 	switch {
 	case req.Weight != 0:
-		want = float64(req.Weight)
+		want = req.Weight
 	case req.Bold:
 		want = 700
 	}
-	for _, a := range p.Axes() {
-		if a.Tag != "wght" {
-			continue
-		}
-		want = min(max(want, a.Min), a.Max)
-		if want == a.Default {
-			return p
-		}
-		key := instanceKey{unsafe.SliceData(data), len(data), int(want)}
-		instances.Lock()
-		e := instances.m[key]
-		if e == nil {
-			if instances.m == nil {
-				instances.m = map[instanceKey]*instanceEntry{}
-			}
-			if len(instances.order) >= maxInstances {
-				delete(instances.m, instances.order[0])
-				instances.order = instances.order[1:]
-			}
-			e = &instanceEntry{}
-			instances.m[key] = e
-			instances.order = append(instances.order, key)
-		}
-		instances.Unlock()
-		e.once.Do(func() {
-			// A font that cannot be instanced (variable CFF) is used as
-			// it is.
-			e.prog = p
-			if q, err := p.Instance(map[string]float64{"wght": want}); err == nil {
-				e.prog = q
-			}
-		})
-		return e.prog
-	}
-	return p
+	return p.Instance(font.Variation{Tag: "wght", Value: float32(want)})
 }
 
 // parseProgram reads a program a provider supplied, whatever its format.
-func parseProgram(data []byte) *opentype.Font {
-	if p, err := opentype.Parse(data); err == nil {
-		return p
+func parseProgram(data []byte) *font.Font {
+	data, err := woff.Decode(data)
+	if err != nil {
+		return nil
 	}
-	if p, err := opentype.ParseCFF(data); err == nil {
-		return p
-	}
-	if p, err := opentype.ParseType1(data); err == nil {
-		return p
+	for _, parse := range []func([]byte) (*font.Font, error){font.Parse, font.ParseCFF, font.ParseType1} {
+		if p, err := parse(data); err == nil {
+			return p
+		}
 	}
 	return nil
 }
@@ -342,18 +281,18 @@ func stdAlphabet(name string) *stdfont.Font {
 	return nil
 }
 
-var stdPrograms sync.Map // *stdfont.Font → *opentype.Font
+var stdPrograms sync.Map // *stdfont.Font → *font.Font
 
-func stdProgram(s *stdfont.Font) *opentype.Font {
+func stdProgram(s *stdfont.Font) *font.Font {
 	if p, ok := stdPrograms.Load(s); ok {
-		return p.(*opentype.Font)
+		return p.(*font.Font)
 	}
-	p, err := opentype.Parse(s.Program())
+	p, err := font.Parse(s.Program())
 	if err != nil {
 		return nil
 	}
 	got, _ := stdPrograms.LoadOrStore(s, p)
-	return got.(*opentype.Font)
+	return got.(*font.Font)
 }
 
 // stdGlyph is the glyph of the standard alphabet a code shows: the one the
@@ -375,15 +314,15 @@ func (f *Font) stdGlyph(code int) (*stdfont.Glyph, bool) {
 type standIn struct {
 	once sync.Once
 	ttf  []byte
-	font *opentype.Font
+	font *font.Font
 	// bolden thickens the strokes, in em (see Font.bolden).
 	bolden float64
 }
 
-func (s *standIn) get() *opentype.Font {
+func (s *standIn) get() *font.Font {
 	s.once.Do(func() {
 		if len(s.ttf) > 0 {
-			s.font, _ = opentype.Parse(s.ttf)
+			s.font, _ = font.Parse(s.ttf)
 		}
 	})
 	return s.font
@@ -606,11 +545,8 @@ func (f *Font) standIn(req FontRequest, stretch float64) {
 
 // lacking counts the codes of the font, those with a glyph name or all
 // of a symbolic font, that p has no glyph for.
-func (f *Font) lacking(p *opentype.Font) int {
-	has := func(r rune) bool {
-		gid, ok := p.GlyphIndex(r)
-		return ok && gid != 0
-	}
+func (f *Font) lacking(p *font.Font) int {
+	has := func(r rune) bool { return p.Glyph(r) != 0 }
 	n := 0
 	for code := range 256 {
 		name, named := f.pdf.GlyphName(code)
@@ -623,7 +559,7 @@ func (f *Font) lacking(p *opentype.Font) int {
 			continue
 		}
 		if named {
-			if gid, ok := p.GlyphIndexByName(name); ok && gid != 0 {
+			if byName(p, name) != 0 {
 				continue
 			}
 			if r, ok := pdffont.RuneOfGlyphName(name); ok && has(r) {
@@ -659,82 +595,3 @@ func (f *Font) missingKey() string {
 // courierBolden is how much the regular and italic Courier stand-ins are
 // thickened, in em.
 const courierBolden = 0.010
-
-// embolden thickens an outline by strength (in its units), as FreeType's
-// FT_Outline_Embolden does: every point moves outwards along the bisector
-// of the normals of the edges meeting there, so far that both edges move
-// by strength/2. Control points move like on-curve points. Which side is
-// outwards follows from the orientation of the whole outline, so counters
-// shrink as strokes grow.
-func embolden(segs []opentype.Segment, strength float64) []opentype.Segment {
-	type ref struct{ seg, slot int }
-	var contours [][]ref
-	var cur []ref
-	flush := func() {
-		if len(cur) > 2 {
-			contours = append(contours, cur)
-		}
-		cur = nil
-	}
-	for i, g := range segs {
-		switch g.Op {
-		case opentype.SegMoveTo:
-			flush()
-			cur = append(cur, ref{i, 0})
-		case opentype.SegLineTo:
-			cur = append(cur, ref{i, 0})
-		case opentype.SegQuadTo:
-			cur = append(cur, ref{i, 0}, ref{i, 1})
-		case opentype.SegClose:
-			flush()
-		}
-	}
-	flush()
-	at := func(r ref) opentype.Point { return segs[r.seg].P[r.slot] }
-
-	var area float64
-	for _, c := range contours {
-		for i := range c {
-			a, b := at(c[i]), at(c[(i+1)%len(c)])
-			area += a.X*b.Y - b.X*a.Y
-		}
-	}
-	// Outwards is to the right of the direction of travel when the outer
-	// contours run counterclockwise (y up), to the left otherwise.
-	sign := 1.0
-	if area < 0 {
-		sign = -1
-	}
-	out := make([]opentype.Segment, len(segs))
-	copy(out, segs)
-	half := strength / 2
-	for _, c := range contours {
-		n := len(c)
-		for i := range c {
-			p := at(c[i])
-			var prev, next opentype.Point
-			okPrev, okNext := false, false
-			for j := 1; j < n && !okPrev; j++ {
-				prev = at(c[(i-j+n)%n])
-				okPrev = prev != p
-			}
-			for j := 1; j < n && !okNext; j++ {
-				next = at(c[(i+j)%n])
-				okNext = next != p
-			}
-			if !okPrev || !okNext {
-				continue
-			}
-			ix, iy := p.X-prev.X, p.Y-prev.Y
-			ox, oy := next.X-p.X, next.Y-p.Y
-			il, ol := math.Hypot(ix, iy), math.Hypot(ox, oy)
-			n1x, n1y := sign*iy/il, -sign*ix/il
-			n2x, n2y := sign*oy/ol, -sign*ox/ol
-			// Moving by (n1+n2)·k moves each edge by (1+n1·n2)·k; limit the
-			// miter of sharp spikes.
-			k := half / max(1+n1x*n2x+n1y*n2y, 0.25)
-			out[c[i].seg].P[c[i].slot] = opentype.Point{X: p.X + (n1x+n2x)*k, Y: p.Y + (n1y+n2y)*k}
-		}
-	}
-	return out
-}

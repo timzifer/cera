@@ -797,8 +797,9 @@ a blend mode; draws images, a JPEG as it is and anything else compressed
 without loss, with its alpha; draws text in the standard 14 fonts or in a
 TrueType or OpenType font, of which the file gets the glyphs drawn; and
 draws another page (`DrawPage`), for sheets of several pages and for a
-stamp that is a PDF. Text is one line, character by character: there is no
-shaping and no line breaking. A font or an image made once is one object
+stamp that is a PDF. Text is one line, shaped and in the order of its
+script: Arabic joins, and an embedded font has its kerning and ligatures.
+There is no line breaking. A font or an image made once is one object
 in the file however many pages show it.
 
 The content of a page drawn on is kept as it is: a drawing is a form of

@@ -5,14 +5,12 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"slices"
 	"sync"
 	"testing"
 
-	"github.com/go-opentype/fonts/arimo"
-	"github.com/go-opentype/fonts/cousine"
-	"github.com/go-opentype/opentype"
 	"github.com/timzifer/cera/internal/pdf"
+	"github.com/timzifer/forma/fonts/arimo"
+	"github.com/timzifer/forma/fonts/cousine"
 
 	"github.com/timzifer/cera/internal/stdfont"
 )
@@ -275,38 +273,6 @@ func TestUnknownCMap(t *testing.T) {
 	_, st := renderWith(t, data, &recorder{ttf: arimo.TTF})
 	if st.Unsupported["cmap-missing"] != 1 || st.Glyphs != 1 {
 		t.Errorf("stats %+v", st)
-	}
-}
-
-func TestEmbolden(t *testing.T) {
-	sq := func(x0, y0, x1, y1 float64, ccw bool) []opentype.Segment {
-		pts := []opentype.Point{{X: x0, Y: y0}, {X: x1, Y: y0}, {X: x1, Y: y1}, {X: x0, Y: y1}}
-		if !ccw {
-			pts[1], pts[3] = pts[3], pts[1]
-		}
-		s := []opentype.Segment{{Op: opentype.SegMoveTo, P: [2]opentype.Point{pts[0]}}}
-		for _, p := range append(pts[1:], pts[0]) {
-			s = append(s, opentype.Segment{Op: opentype.SegLineTo, P: [2]opentype.Point{p}})
-		}
-		return append(s, opentype.Segment{Op: opentype.SegClose})
-	}
-	// A ring: outer contour counterclockwise, counter clockwise the other way.
-	for _, ccw := range []bool{true, false} {
-		in := append(sq(0, 0, 100, 100, ccw), sq(30, 30, 70, 70, !ccw)...)
-		orig := slices.Clone(in)
-		out := embolden(in, 10)
-		want := append(sq(-5, -5, 105, 105, ccw), sq(35, 35, 65, 65, !ccw)...)
-		for i := range want {
-			for j := range 2 {
-				g, w := out[i].P[j], want[i].P[j]
-				if math.Abs(g.X-w.X) > 1e-9 || math.Abs(g.Y-w.Y) > 1e-9 {
-					t.Fatalf("ccw %v: segment %d point %d at %v, want %v", ccw, i, j, g, w)
-				}
-			}
-		}
-		if !slices.Equal(in, orig) {
-			t.Fatal("input changed")
-		}
 	}
 }
 

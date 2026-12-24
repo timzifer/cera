@@ -4,16 +4,18 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math"
 	"slices"
 	"sync"
 	"unicode/utf16"
 
-	"github.com/go-opentype/fonts/arimo"
-	"github.com/go-opentype/opentype"
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/pdfedit"
 	"github.com/timzifer/cera/internal/pdfwrite"
+	"github.com/timzifer/forma/font"
+	"github.com/timzifer/forma/fonts/arimo"
+	"github.com/timzifer/forma/woff"
 )
 
 // Fallback fonts of generated appearances. The font of a field, and
@@ -42,7 +44,7 @@ type fallbackFont struct {
 	user, cff bool
 
 	once  sync.Once
-	prog  *opentype.Font // nil: not a program that can be used
+	prog  *font.Font // nil: not a program that can be used
 	perEm float64
 
 	fontOnce sync.Once
@@ -54,49 +56,48 @@ type fallbackFont struct {
 // instead. A variable fallback font whose default is lighter than regular
 // (Noto Sans JP, SC and KR are Thin) is used at weight 400: the file holds
 // a static font, which has the weight of the default.
-func (fb *fallbackFont) program() *opentype.Font {
+func (fb *fallbackFont) program() *font.Font {
 	fb.once.Do(func() {
-		p, err := opentype.Parse(fb.data)
+		data, err := woff.Decode(fb.data)
 		if err != nil {
 			return
 		}
-		for _, a := range p.Axes() {
-			if a.Tag != "wght" || a.Default >= 400 || a.Max < 400 || fb.user {
-				continue
-			}
-			if data, err := p.InstanceBytes(map[string]float64{"wght": 400}); err == nil {
-				if q, err := opentype.Parse(data); err == nil {
-					p, fb.data = q, data
-				}
-			}
-		}
-		if !p.HasCharacterMap() || p.UnitsPerEm() <= 0 {
+		p, err := font.Parse(data)
+		if err != nil || !p.HasCharacters() || !p.HasOutlines() {
 			return
 		}
-		if _, ok := p.Table("glyf"); !ok {
-			if _, ok := p.Table("CFF "); !ok || !fb.user {
+		if p.CFF() {
+			if !fb.user || p.Table("CFF ") == nil {
 				return
 			}
 			fb.cff = true
 		}
-		fb.prog, fb.perEm = p, float64(p.UnitsPerEm())
+		for _, a := range p.Axes() {
+			if a.Tag == "wght" && a.Default < 400 && !fb.user {
+				p = p.Instance(font.Variation{Tag: "wght", Value: 400})
+			}
+		}
+		fb.data, fb.prog, fb.perEm = data, p, float64(p.UnitsPerEm())
 	})
 	return fb.prog
 }
 
-// glyph returns the glyph of r.
-func (fb *fallbackFont) glyph(r rune) (opentype.GlyphIndex, bool) {
-	p := fb.program()
-	if p == nil {
+// glyph returns the glyph of r. A no-break space is a space where the font
+// has none of its own.
+func (fb *fallbackFont) glyph(r rune) (uint16, bool) {
+	if fb.program() == nil {
 		return 0, false
 	}
-	gid, ok := p.GlyphIndex(r)
-	return gid, ok && gid != 0 && int(gid) < p.NumGlyphs() && int(gid) <= math.MaxUint16
+	gid := fb.prog.Glyph(r)
+	if gid == 0 && r == 0xa0 {
+		gid = fb.prog.Glyph(' ')
+	}
+	return uint16(gid), gid != 0 && int(gid) < fb.prog.NumGlyphs()
 }
 
 // advance returns the width of glyph gid in em.
-func (fb *fallbackFont) advance(gid opentype.GlyphIndex) float64 {
-	return float64(fb.prog.GlyphAdvance(gid)) / fb.perEm
+func (fb *fallbackFont) advance(gid uint16) float64 {
+	return float64(fb.prog.Advance(font.GID(gid))) / fb.perEm
 }
 
 // The collections a FontProvider is asked for, in this order.
@@ -133,16 +134,6 @@ func (d *Document) fallbackFonts() []*fallbackFont {
 	return d.ff.fb
 }
 
-// fallbackGlyph returns the first fallback font that has r, and its glyph.
-func (d *Document) fallbackGlyph(r rune) (*fallbackFont, opentype.GlyphIndex, bool) {
-	for _, fb := range d.fallbackFonts() {
-		if gid, ok := fb.glyph(r); ok {
-			return fb, gid, true
-		}
-	}
-	return nil, 0, false
-}
-
 // fallbackFont returns the font the renderer draws ref with, a reference
 // standing for a fallback font.
 func (d *Document) fallbackFont(ref pdf.Ref) *Font {
@@ -155,10 +146,7 @@ func (d *Document) fallbackFont(ref pdf.Ref) *Font {
 				return
 			}
 			file := pdf.NewStream(pdf.NewDict(pdf.Entry{Key: "Length1", Val: pdf.Integer(int64(len(fb.data)))}), fb.data)
-			f := d.loadFont(fb.dict(fb.name, file.Object(), pdf.Name("Identity").Object(), nil))
-			if f.program == nil {
-				return
-			}
+			f := d.loadFontWith(fb.dict(fb.name, file.Object(), pdf.Name("Identity").Object(), nil), fb.prog)
 			f.glyphWidths = true
 			fb.font = f
 		})
@@ -178,19 +166,21 @@ func (fb *fallbackFont) dict(name string, file, c2g pdf.Object, cid []pdf.Entry,
 	if fb.cff {
 		fileKey, subtype = "FontFile3", "CIDFontType0"
 	}
-	u := func(v int) pdf.Object { return pdf.Real(math.Round(float64(v) * 1000 / fb.perEm)) }
-	x0, y0, x1, y1 := p.FontBBox()
+	u := func(v float32) pdf.Object { return pdf.Real(math.Round(float64(v) * 1000 / fb.perEm)) }
+	head, m := p.Table("head"), p.Metrics()
+	side := func(at int) pdf.Object { return u(float32(head.I16(at))) }
+	weight := p.Weight()
 	base := pdf.Name(name).Object()
 	desc := pdf.NewDict(
 		pdf.Entry{Key: "Type", Val: pdf.Name("FontDescriptor").Object()},
 		pdf.Entry{Key: "FontName", Val: base},
 		pdf.Entry{Key: "Flags", Val: pdf.Integer(4)}, // symbolic: no standard alphabet
-		pdf.Entry{Key: "FontBBox", Val: pdf.Array{u(x0), u(y0), u(x1), u(y1)}.Object()},
-		pdf.Entry{Key: "ItalicAngle", Val: pdf.Real(p.ItalicAngle())},
-		pdf.Entry{Key: "Ascent", Val: u(p.Ascent())},
-		pdf.Entry{Key: "Descent", Val: u(p.Descent())},
-		pdf.Entry{Key: "CapHeight", Val: u(p.CapHeight())},
-		pdf.Entry{Key: "StemV", Val: pdf.Integer(int64(p.StemV()))},
+		pdf.Entry{Key: "FontBBox", Val: pdf.Array{side(36), side(38), side(40), side(42)}.Object()},
+		pdf.Entry{Key: "ItalicAngle", Val: pdf.Real(float64(m.ItalicAngle))},
+		pdf.Entry{Key: "Ascent", Val: u(m.Ascent)},
+		pdf.Entry{Key: "Descent", Val: u(m.Descent)},
+		pdf.Entry{Key: "CapHeight", Val: u(m.CapHeight)},
+		pdf.Entry{Key: "StemV", Val: pdf.Integer(int64(max(50+(weight-100)*11/100, 50)))},
 		pdf.Entry{Key: fileKey, Val: file},
 	)
 	if !fb.cff {
@@ -224,8 +214,10 @@ type genFonts interface {
 	helvetica() pdf.Object
 	// fallback returns the font fb.
 	fallback(fb *fallbackFont) pdf.Object
-	// used says that glyph gid of fb shows r.
-	used(fb *fallbackFont, gid opentype.GlyphIndex, r rune)
+	// used says that glyph gid of fb shows s, or a part of a text for
+	// which "" stands. It reports whether the font says so too: in other
+	// texts the glyph can stand for something else.
+	used(fb *fallbackFont, gid uint16, s string) bool
 	// missing says that no font has r: it is shown as '?'.
 	missing(r rune)
 }
@@ -234,10 +226,10 @@ type genFonts interface {
 // references no file defines, which Document.font recognises.
 type renderFonts struct{}
 
-func (renderFonts) helvetica() pdf.Object                         { return helvRef.Object() }
-func (renderFonts) fallback(fb *fallbackFont) pdf.Object          { return fb.ref.Object() }
-func (renderFonts) used(*fallbackFont, opentype.GlyphIndex, rune) {}
-func (renderFonts) missing(rune)                                  {}
+func (renderFonts) helvetica() pdf.Object                   { return helvRef.Object() }
+func (renderFonts) fallback(fb *fallbackFont) pdf.Object    { return fb.ref.Object() }
+func (renderFonts) used(*fallbackFont, uint16, string) bool { return true }
+func (renderFonts) missing(rune)                            {}
 
 // editFonts are the fonts of the appearances an editor writes: new
 // objects. Object 0 is Helvetica; a fallback font gets an object when an
@@ -245,6 +237,7 @@ func (renderFonts) missing(rune)                                  {}
 type editFonts struct {
 	objs  *[]pdf.Object
 	fonts []*editFont
+	names glyphNames
 	// lacking reports a character no font has.
 	lacking bool
 }
@@ -253,7 +246,7 @@ type editFonts struct {
 type editFont struct {
 	fb     *fallbackFont
 	obj    int // its place among the new objects
-	glyphs map[opentype.GlyphIndex]rune
+	glyphs map[uint16]bool
 }
 
 func (ef *editFonts) helvetica() pdf.Object { return pdfedit.NewRef(0).Object() }
@@ -264,7 +257,7 @@ func (ef *editFonts) font(fb *fallbackFont) *editFont {
 			return f
 		}
 	}
-	f := &editFont{fb: fb, obj: len(*ef.objs), glyphs: map[opentype.GlyphIndex]rune{}}
+	f := &editFont{fb: fb, obj: len(*ef.objs), glyphs: map[uint16]bool{}}
 	*ef.objs = append(*ef.objs, pdf.Null)
 	ef.fonts = append(ef.fonts, f)
 	return f
@@ -274,10 +267,42 @@ func (ef *editFonts) fallback(fb *fallbackFont) pdf.Object {
 	return pdfedit.NewRef(ef.font(fb).obj).Object()
 }
 
-func (ef *editFonts) used(fb *fallbackFont, gid opentype.GlyphIndex, r rune) {
-	if f := ef.font(fb); f.glyphs[gid] == 0 {
-		f.glyphs[gid] = r
+func (ef *editFonts) used(fb *fallbackFont, gid uint16, s string) bool {
+	ef.font(fb).glyphs[gid] = true
+	return ef.names.name(fb, gid, s)
+}
+
+// glyphNames are the texts that glyphs stand for in the file: what each
+// showed first.
+type glyphNames map[*fallbackFont]map[uint16]string
+
+// name says that glyph gid shows s, and reports whether it stands for that.
+func (n *glyphNames) name(fb *fallbackFont, gid uint16, s string) bool {
+	if s == "" {
+		return false
 	}
+	if *n == nil {
+		*n = glyphNames{}
+	}
+	m := (*n)[fb]
+	if m == nil {
+		m = map[uint16]string{}
+		(*n)[fb] = m
+	}
+	have, ok := m[gid]
+	if !ok {
+		m[gid] = s
+		return true
+	}
+	return have == s
+}
+
+func (n glyphNames) clone() glyphNames {
+	c := glyphNames{}
+	for fb, m := range n {
+		c[fb] = maps.Clone(m)
+	}
+	return c
 }
 
 func (ef *editFonts) missing(rune) { ef.lacking = true }
@@ -290,9 +315,9 @@ func (ef *editFonts) finish() {
 	}
 	for _, f := range ef.fonts {
 		fb := f.fb
-		gids := make([]opentype.GlyphIndex, 0, len(f.glyphs))
+		gids := make([]font.GID, 0, len(f.glyphs))
 		for g := range f.glyphs {
-			gids = append(gids, g)
+			gids = append(gids, font.GID(g))
 		}
 		slices.Sort(gids)
 		if len(gids) == 0 {
@@ -307,7 +332,7 @@ func (ef *editFonts) finish() {
 		if fb.cff {
 			// The CFF table alone, the glyphs not used emptied: they
 			// keep their numbers.
-			table, _ := fb.prog.Table("CFF ")
+			var table []byte = fb.prog.Table("CFF ")
 			if sub, err := fb.prog.SubsetCFF(gids); err == nil {
 				table = sub
 			}
@@ -331,7 +356,7 @@ func (ef *editFonts) finish() {
 			j := i
 			var run pdf.Array
 			for ; j < len(gids) && int(gids[j])-int(gids[i]) == j-i; j++ {
-				run = append(run, pdf.Real(fb.advance(gids[j])*1000))
+				run = append(run, pdf.Real(fb.advance(uint16(gids[j]))*1000))
 			}
 			widths = append(widths, pdf.Integer(int64(gids[i])), run.Object())
 			i = j
@@ -349,14 +374,15 @@ func (ef *editFonts) finish() {
 		}
 		(*ef.objs)[f.obj] = fb.dict(string(tag)+"+"+fb.name, file, c2g,
 			[]pdf.Entry{{Key: "W", Val: widths.Object()}},
-			pdf.Entry{Key: "ToUnicode", Val: add(pdfwrite.Flate(pdf.NewDict(), toUnicode(gids, f.glyphs)).Object())},
+			pdf.Entry{Key: "ToUnicode", Val: add(pdfwrite.Flate(pdf.NewDict(), toUnicode(gids, ef.names[fb])).Object())},
 		).Object()
 	}
 }
 
 // toUnicode returns the /ToUnicode CMap of two-byte codes showing the
 // given characters.
-func toUnicode(codes []opentype.GlyphIndex, chars map[opentype.GlyphIndex]rune) []byte {
+func toUnicode(codes []font.GID, chars map[uint16]string) []byte {
+	codes = slices.DeleteFunc(slices.Clone(codes), func(c font.GID) bool { return chars[uint16(c)] == "" })
 	b := []byte("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n" +
 		"/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n" +
 		"/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n" +
@@ -366,7 +392,7 @@ func toUnicode(codes []opentype.GlyphIndex, chars map[opentype.GlyphIndex]rune) 
 		b = fmt.Appendf(b, "%d beginbfchar\n", len(part))
 		for _, c := range part {
 			b = fmt.Appendf(b, "<%04X> <", c)
-			for _, u := range utf16.Encode([]rune{chars[c]}) {
+			for _, u := range utf16.Encode([]rune(chars[uint16(c)])) {
 				b = fmt.Appendf(b, "%04X", u)
 			}
 			b = append(b, ">\n"...)

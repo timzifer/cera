@@ -396,7 +396,7 @@ func (e *Editor) signTarget(opt SignOptions, stamp bool) (*signPlan, error) {
 		if !ok {
 			return nil, errors.New("cera: the page has no area")
 		}
-		c := pageCanvas(shown.Dx(), shown.Dy())
+		c := e.pageCanvas(shown.Dx(), shown.Dy())
 		opt.Appearance(c)
 		for len(c.stack) > 0 {
 			c.Restore()
