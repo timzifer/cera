@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"slices"
+	"sync"
 
 	"github.com/timzifer/cera/internal/pdf"
 )
@@ -156,13 +157,19 @@ func (w *Writer) Add(o pdf.Object) Ref {
 	return r
 }
 
+// flateWriters are kept as each has over a megabyte of tables.
+var flateWriters = sync.Pool{New: func() any { return zlib.NewWriter(nil) }}
+
 // Flate returns a stream of data compressed with the Flate filter, under
 // dict with /Filter set.
 func Flate(dict pdf.Dict, data []byte) *pdf.Stream {
 	var b bytes.Buffer
-	z := zlib.NewWriter(&b)
+	z := flateWriters.Get().(*zlib.Writer)
+	z.Reset(&b)
 	z.Write(data)
 	z.Close()
+	z.Reset(nil) // not to keep b
+	flateWriters.Put(z)
 	return pdf.NewStream(dict.With("Filter", pdf.Name("FlateDecode").Object()), b.Bytes())
 }
 
