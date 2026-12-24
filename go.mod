@@ -10,7 +10,7 @@ require (
 	github.com/timzifer/forma v0.2.0
 	github.com/timzifer/forma/fonts v0.1.0
 	github.com/timzifer/stilus v0.20.0
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 )
 
 require (
