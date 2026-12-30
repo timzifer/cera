@@ -4,6 +4,9 @@
 [![Large corpora](https://github.com/timzifer/cera/actions/workflows/corpus-large.yml/badge.svg)](https://github.com/timzifer/cera/actions/workflows/corpus-large.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/timzifer/cera/badges/coverage.json)](https://github.com/timzifer/cera/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/timzifer/cera.svg)](https://pkg.go.dev/github.com/timzifer/cera)
+[![Release](https://img.shields.io/github/v/release/timzifer/cera?sort=semver)](https://github.com/timzifer/cera/releases)
+[![Go version](https://img.shields.io/github/go-mod/go-version/timzifer/cera)](go.mod)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A PDF renderer in pure Go, aiming to be the fastest and leanest in the Go
 ecosystem: MuPDF-class speed on technical drawings (≤ 1.5× MuPDF on one core,
