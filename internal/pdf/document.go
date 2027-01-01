@@ -744,7 +744,7 @@ func (d *Document) pageRefs(t *table) []Ref {
 			t.pages = []Ref{}
 			return
 		}
-		w := pageWalk{d: d, ctx: ctx, t: t, seen: map[Ref]bool{}, pages: []Ref{}}
+		w := pageWalk{d: d, ctx: ctx, t: t, path: map[Ref]bool{}, seen: map[Ref]bool{}, pages: []Ref{}}
 		w.walk(cat.Get("Pages"), 0)
 		if len(w.pages) == 0 {
 			// A tree that yields nothing: every object that calls itself a
@@ -760,12 +760,21 @@ func (d *Document) pageRefs(t *table) []Ref {
 }
 
 type pageWalk struct {
-	d     *Document
-	ctx   *loadCtx
-	t     *table
+	d   *Document
+	ctx *loadCtx
+	t   *table
+	// path holds the nodes above the current one: a node below itself is a
+	// cycle. A page or a branch listed again elsewhere is not; it is shown
+	// again, as PDFium does.
+	path  map[Ref]bool
 	seen  map[Ref]bool
+	again int // visits to nodes seen before
 	pages []Ref
 }
+
+// maxPageRepeats bounds the visits to nodes of a page tree seen before, so
+// that branches naming each other's do not multiply.
+const maxPageRepeats = 4096
 
 // walk appends the leaves of a page tree node in order.
 func (w *pageWalk) walk(node Object, depth int) {
@@ -774,10 +783,17 @@ func (w *pageWalk) walk(node Object, depth int) {
 	}
 	ref, isRef := node.Ref()
 	if isRef {
-		if w.seen[ref] {
+		if w.path[ref] {
 			return
 		}
+		if w.seen[ref] {
+			if w.again++; w.again > maxPageRepeats {
+				return
+			}
+		}
 		w.seen[ref] = true
+		w.path[ref] = true
+		defer delete(w.path, ref)
 	}
 	dict, ok := w.d.resolve(w.ctx, w.t, node).Dict()
 	if !ok {

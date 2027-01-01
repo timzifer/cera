@@ -180,8 +180,13 @@ type editPage struct {
 // Edit returns an editor of d with all its pages.
 func (d *Document) Edit() *Editor {
 	e := &Editor{base: d}
+	seen := make(map[pdf.Ref]bool, d.NumPages())
 	for i := range d.NumPages() {
-		e.pages = append(e.pages, editPage{id: e.newID(), src: d, index: i, own: true})
+		// A page listed again is a copy: what is changed of the one is not
+		// changed of the other.
+		ref, ok := d.r.PageRef(i + 1)
+		e.pages = append(e.pages, editPage{id: e.newID(), src: d, index: i, own: !ok || !seen[ref]})
+		seen[ref] = true
 	}
 	return e
 }

@@ -432,13 +432,16 @@ func (d *Document) explicitDest(t *LinkTarget, a pdf.Array) {
 	}
 }
 
-// pageIndex returns the 0-based index of the page ref, -1 if none.
+// pageIndex returns the 0-based index of the page ref, the first of a page
+// listed several times, -1 if none.
 func (d *Document) pageIndex(ref pdf.Ref) int {
 	d.pageIdxOnce.Do(func() {
 		d.pageIdx = make(map[pdf.Ref]int, d.NumPages())
 		for i := range d.NumPages() {
 			if r, ok := d.r.PageRef(i + 1); ok {
-				d.pageIdx[r] = i
+				if _, again := d.pageIdx[r]; !again {
+					d.pageIdx[r] = i
+				}
 			}
 		}
 	})
