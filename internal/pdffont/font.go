@@ -10,6 +10,8 @@
 package pdffont
 
 import (
+	"iter"
+	"maps"
 	"sync"
 
 	"github.com/timzifer/cera/internal/pdf"
@@ -174,6 +176,19 @@ func (f *Font) Text(code int) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// ToUnicode is what the font's ToUnicode map alone says about a code.
+func (f *Font) ToUnicode(code int) (string, bool) {
+	f.uniOnce.Do(f.readToUnicode)
+	s, ok := f.toUni[code]
+	return s, ok && s != ""
+}
+
+// UnicodeText returns the texts of the ToUnicode map, in no order.
+func (f *Font) UnicodeText() iter.Seq[string] {
+	f.uniOnce.Do(f.readToUnicode)
+	return maps.Values(f.toUni)
 }
 
 // SetFallback installs a last resort for codes the document says nothing
