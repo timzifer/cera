@@ -190,6 +190,22 @@ func (c *curve) eval(x float64) float64 {
 	return math.Pow(x, c.gamma)
 }
 
+// fromLightness returns the curve to linear light of c, a curve to L* / 100.
+// Every fourth node is an 8-bit value.
+func (c *curve) fromLightness() curve {
+	t := make([]float64, 4*255+1)
+	for i := range t {
+		l := 100 * clamp01(c.eval(float64(i)/float64(len(t)-1)))
+		if l > 8 {
+			f := (l + 16) / 116
+			t[i] = f * f * f
+		} else {
+			t[i] = l * 27 / 24389
+		}
+	}
+	return curve{kind: 1, table: t}
+}
+
 // srgbLike reports whether c is close to the sRGB curve.
 func (c *curve) srgbLike() bool {
 	for _, x := range [...]float64{0.02, 0.1, 0.3, 0.5, 0.7, 0.9} {
@@ -433,6 +449,12 @@ func iccProfile(data []byte, n int) (s *cieSpace, srgb bool) {
 		c, ok := readCurve(tags["kTRC"])
 		if !ok {
 			return tables(1)
+		}
+		if string(data[20:24]) == "Lab " {
+			// The curve leads to the achromatic channel of the connection
+			// space: Y in XYZ, but L* in Lab (ICC.1, F.2), as scanners
+			// write it.
+			c = c.fromLightness()
 		}
 		s = &cieSpace{n: 1}
 		s.curve[0] = c
