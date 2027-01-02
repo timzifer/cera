@@ -66,7 +66,7 @@ type Signature struct {
 	dict   pdf.Dict
 	ranges [][2]int64 // offset and length of the stretches covered
 	end    int64      // where the last one ends
-	lock   *sigLock
+	locks  []sigLock
 }
 
 // VerifyOptions say how to check a signature.
@@ -204,17 +204,7 @@ func (d *Document) Signatures() []Signature {
 			if vr, ok := node.Get("V").Ref(); ok && vr == mdpRef && s.Certification == 0 {
 				s.Certification = 2
 			}
-			if lock := d.dict(node.Get("Lock")); !lock.IsZero() {
-				l := &sigLock{}
-				if n, ok := d.name(lock.Get("Action")); ok {
-					l.action = string(n)
-				}
-				fields, _ := d.resolve(lock.Get("Fields")).Array()
-				for _, o := range fields {
-					l.fields = append(l.fields, textString(d.resolve(o)))
-				}
-				s.lock = l
-			}
+			s.locks = d.sigLocks(node)
 			// Who and when, as the signature itself says.
 			if sd, _ := s.signed(); sd != nil {
 				if c := sd.Signer; c != nil {
@@ -489,7 +479,7 @@ func (s *Signature) Verify(opt VerifyOptions) (SignatureStatus, error) {
 }
 
 // allowed reports whether the changes after the signature are what the
-// document's certification and the lock of the signature's field allow.
+// document's certification and the field locks of the signature allow.
 func (s *Signature) allowed(c Changes) bool {
 	if c.Other {
 		return false
@@ -501,11 +491,9 @@ func (s *Signature) allowed(c Changes) bool {
 	case mdp == 2 && c.Annotated:
 		return false
 	}
-	if s.lock != nil {
-		for _, name := range c.Fields {
-			if s.lock.locks(name) {
-				return false
-			}
+	for _, l := range s.locks {
+		if slices.ContainsFunc(c.Fields, l.locks) {
+			return false
 		}
 	}
 	return true
