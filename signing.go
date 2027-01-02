@@ -3,6 +3,7 @@ package cera
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/pdfedit"
@@ -41,9 +42,12 @@ type sigLock struct {
 	fields []string // fully qualified names
 }
 
-// locks reports whether the lock covers field name.
+// locks reports whether the lock covers field name. A field it names stands
+// for the fields below it too.
 func (l sigLock) locks(name string) bool {
-	in := slices.Contains(l.fields, name)
+	in := slices.ContainsFunc(l.fields, func(f string) bool {
+		return name == f || strings.HasPrefix(name, f+".")
+	})
 	switch l.action {
 	case "All":
 		return true

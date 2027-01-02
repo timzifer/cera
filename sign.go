@@ -101,7 +101,8 @@ type FieldLock struct {
 	// Action is "All" for every field, "Include" for those of Fields and
 	// "Exclude" for all but those.
 	Action string
-	// Fields are fully qualified field names.
+	// Fields are fully qualified field names. One stands for the fields
+	// below it too.
 	Fields []string
 }
 

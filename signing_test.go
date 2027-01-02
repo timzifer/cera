@@ -152,6 +152,12 @@ func TestSigLock(t *testing.T) {
 		{sigLock{"Include", []string{"a"}}, "b", false},
 		{sigLock{"Exclude", []string{"a"}}, "a", false},
 		{sigLock{"Exclude", []string{"a"}}, "b", true},
+		// A field named stands for those below it.
+		{sigLock{"Include", []string{"a"}}, "a.b.c", true},
+		{sigLock{"Include", []string{"a"}}, "ab", false},
+		{sigLock{"Include", []string{"a.b"}}, "a", false},
+		{sigLock{"Exclude", []string{"a"}}, "a.b", false},
+		{sigLock{"Exclude", []string{"a"}}, "ab", true},
 		{sigLock{"", []string{"a"}}, "a", false},
 	} {
 		if got := tt.l.locks(tt.name); got != tt.want {
