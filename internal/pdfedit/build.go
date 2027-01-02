@@ -929,9 +929,9 @@ func (x *source) page(p Page, i int, first bool) (pdf.Dict, error) {
 // ocProperties returns the optional content properties of the output: the
 // one source document's that has them as they are, or those of several
 // merged. The groups of all are listed; the default configuration is the
-// first one's, with the groups switched on and off, the order, the radio
-// button groups and the locked groups of every document. Alternate
-// configurations are left out when merging. Pages imported from the edited
+// first one's, with the state, the usage applications, the order, the
+// radio button groups and the locks every document gives its own groups.
+// Alternate configurations are left out when merging. Pages imported from the edited
 // document share its groups.
 func (b *builder) ocProperties() pdf.Object {
 	var with []*source
@@ -953,41 +953,89 @@ func (b *builder) ocProperties() pdf.Object {
 		cat, _ := with[0].d.Catalog()
 		return with[0].im.Map(cat.Get("OCProperties"))
 	}
+	// One configuration has one /BaseState and one /Intent for all groups,
+	// and the sources may differ in both. So every group starts on, those
+	// off in their own document are listed, and a group of an intent its
+	// own configuration does not consider, which shows always, stays on.
 	var ocgs pdf.Array
 	seen := map[pdf.Object]bool{}
-	var d []pdf.Entry
+	d := []pdf.Entry{
+		{Key: "BaseState", Val: pdf.Name("ON").Object()},
+		{Key: "Intent", Val: pdf.Name("All").Object()},
+	}
 	lists := map[pdf.Name]pdf.Array{}
-	listKeys := []pdf.Name{"ON", "OFF", "Order", "RBGroups", "Locked"}
 	for i, x := range with {
 		cat, _ := x.d.Catalog()
 		props, _ := x.d.GetDict(cat, "OCProperties")
+		def, _ := x.d.GetDict(props, "D")
+		list := func(k pdf.Name) pdf.Array {
+			a, _ := x.d.Resolve(def.Get(k)).Array()
+			return a
+		}
+		base, _ := x.d.Resolve(def.Get("BaseState")).Name()
+		off := map[pdf.Object]bool{}
+		for _, g := range list("ON") {
+			off[g] = false
+		}
+		for _, g := range list("OFF") {
+			off[g] = true
+		}
+		intent := x.ocIntent(def)
+		optional := map[pdf.Object]bool{}
 		groups, _ := x.d.Resolve(props.Get("OCGs")).Array()
 		for _, g := range groups {
-			if o := x.im.Map(g); o.Kind() == pdf.KindRef && !seen[o] {
-				seen[o] = true
-				ocgs = append(ocgs, o)
+			o := x.im.Map(g)
+			if o.Kind() != pdf.KindRef || seen[o] {
+				continue
+			}
+			seen[o] = true
+			ocgs = append(ocgs, o)
+			if group, _ := x.d.Resolve(g).Dict(); x.ocIntent(group)&intent == 0 {
+				continue
+			}
+			optional[g] = true
+			hidden, listed := off[g]
+			if !listed {
+				hidden = base == "OFF"
+			}
+			if hidden {
+				lists["OFF"] = append(lists["OFF"], o)
 			}
 		}
-		def, _ := x.d.GetDict(props, "D")
-		for _, k := range listKeys {
-			a, _ := x.d.Resolve(def.Get(k)).Array()
-			for _, e := range a {
-				o := x.im.Map(e)
-				if o.IsNull() {
-					continue
+		for _, e := range list("AS") {
+			app, ok := x.d.Resolve(e).Dict()
+			if !ok {
+				continue
+			}
+			var in pdf.Array
+			of, _ := x.d.Resolve(app.Get("OCGs")).Array()
+			for _, g := range of {
+				if optional[g] {
+					in = append(in, g)
 				}
-				lists[k] = append(lists[k], o)
+			}
+			if len(in) > 0 {
+				lists["AS"] = append(lists["AS"], x.im.Map(app.With("OCGs", in.Object()).Object()))
+			}
+		}
+		for _, k := range []pdf.Name{"Order", "RBGroups", "Locked"} {
+			for _, e := range list(k) {
+				if o := x.im.Map(e); !o.IsNull() {
+					lists[k] = append(lists[k], o)
+				}
 			}
 		}
 		if i == 0 {
 			for k, v := range def.All() {
-				if !slices.Contains(listKeys, k) {
+				switch k {
+				case "BaseState", "Intent", "ON", "OFF", "AS", "Order", "RBGroups", "Locked":
+				default:
 					d = append(d, pdf.Entry{Key: k, Val: x.im.Map(v)})
 				}
 			}
 		}
 	}
-	for _, k := range listKeys {
+	for _, k := range []pdf.Name{"OFF", "AS", "Order", "RBGroups", "Locked"} {
 		if a, ok := lists[k]; ok {
 			d = append(d, pdf.Entry{Key: k, Val: a.Object()})
 		}
@@ -996,6 +1044,38 @@ func (b *builder) ocProperties() pdf.Object {
 		pdf.Entry{Key: "OCGs", Val: ocgs.Object()},
 		pdf.Entry{Key: "D", Val: pdf.NewDict(d...).Object()},
 	).Object()
+}
+
+// ocIntent returns the intents of d, an optional content group or a
+// configuration, as a set of bits: View, Design and any other; View when
+// it names none.
+func (x *source) ocIntent(d pdf.Dict) uint8 {
+	const view, design, other = 1, 2, 4
+	one := func(o pdf.Object) uint8 {
+		switch n, _ := x.d.Resolve(o).Name(); n {
+		case "":
+			return 0
+		case "View":
+			return view
+		case "Design":
+			return design
+		case "All":
+			return view | design | other
+		}
+		return other
+	}
+	o := x.d.Resolve(d.Get("Intent"))
+	if a, ok := o.Array(); ok {
+		var s uint8
+		for _, e := range a {
+			s |= one(e)
+		}
+		return s
+	}
+	if s := one(o); s != 0 {
+		return s
+	}
+	return view
 }
 
 // obj returns object r of the edited document as it is to be written:
