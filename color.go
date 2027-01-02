@@ -348,7 +348,7 @@ func (d *Document) makeColorSpace(o pdf.Object, res pdf.Dict, depth int) (cs *co
 		} else if s, ok := v.Stream(); ok {
 			lookup = d.r.Decode(s).Data
 		}
-		return &colorSpace{kind: csIndexed, n: 1, base: base, hival: min(max(int(hival), 0), 255), lookup: lookup}, approx
+		return &colorSpace{kind: csIndexed, n: 1, base: base, none: base.none, hival: min(max(int(hival), 0), 255), lookup: lookup}, approx
 	case "Separation", "DeviceN":
 		return d.tintSpace(fam, a, res, depth)
 	case "Pattern":
