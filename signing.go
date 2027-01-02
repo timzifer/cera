@@ -3,6 +3,7 @@ package cera
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/pdfedit"
@@ -15,8 +16,9 @@ import (
 //   - a certification signature's DocMDP permissions (12.8.2.2): with P 1
 //     no change is allowed, with P 2 and 3 filling in the form is, but no
 //     change to the pages;
-//   - the field locks of signed signature fields (/Lock, 12.7.5.5): the
-//     fields they name may not change;
+//   - the field locks of signed signature fields (/Lock, 12.7.5.5) and of
+//     the signatures in them (FieldMDP, 12.8.2.4): the fields they name may
+//     not change;
 //   - and that a document is signed at all: saving it as a new file
 //     invalidates every signature, so only an incremental update may.
 
@@ -34,15 +36,18 @@ type signing struct {
 	locks  []sigLock
 }
 
-// sigLock is the field lock of a signed signature field.
+// sigLock is a field lock, of a signed signature field or of the signature.
 type sigLock struct {
 	action string   // All, Include or Exclude
 	fields []string // fully qualified names
 }
 
-// locks reports whether the lock covers field name.
+// locks reports whether the lock covers field name. A field it names stands
+// for the fields below it too.
 func (l sigLock) locks(name string) bool {
-	in := slices.Contains(l.fields, name)
+	in := slices.ContainsFunc(l.fields, func(f string) bool {
+		return name == f || strings.HasPrefix(name, f+".")
+	})
 	switch l.action {
 	case "All":
 		return true
@@ -52,6 +57,37 @@ func (l sigLock) locks(name string) bool {
 		return !in
 	}
 	return false
+}
+
+// sigLocks reads the locks of a signed signature field: its /Lock, and what
+// the signature says itself in its FieldMDP transforms. The two should say
+// the same, but /Lock is only what was asked for before signing, and a
+// writer may leave it out.
+func (d *Document) sigLocks(field pdf.Dict) []sigLock {
+	var locks []sigLock
+	add := func(lock pdf.Dict) {
+		if lock.IsZero() {
+			return
+		}
+		l := sigLock{}
+		if n, ok := d.name(lock.Get("Action")); ok {
+			l.action = string(n)
+		}
+		fields, _ := d.resolve(lock.Get("Fields")).Array()
+		for _, o := range fields {
+			l.fields = append(l.fields, textString(d.resolve(o)))
+		}
+		locks = append(locks, l)
+	}
+	add(d.dict(field.Get("Lock")))
+	refs, _ := d.resolve(d.dict(field.Get("V")).Get("Reference")).Array()
+	for _, o := range refs {
+		ref := d.dict(o)
+		if m, _ := d.name(ref.Get("TransformMethod")); m == "FieldMDP" {
+			add(d.dict(ref.Get("TransformParams")))
+		}
+	}
+	return locks
 }
 
 // signing reads what the signatures of d declare.
@@ -67,19 +103,7 @@ func (d *Document) signing() signing {
 				continue // unsigned
 			}
 			s.signed = true
-			lock := d.dict(node.Get("Lock"))
-			if lock.IsZero() {
-				continue
-			}
-			l := sigLock{}
-			if n, ok := d.name(lock.Get("Action")); ok {
-				l.action = string(n)
-			}
-			fields, _ := d.resolve(lock.Get("Fields")).Array()
-			for _, o := range fields {
-				l.fields = append(l.fields, textString(d.resolve(o)))
-			}
-			s.locks = append(s.locks, l)
+			s.locks = append(s.locks, d.sigLocks(node)...)
 		}
 	}
 	cat, err := d.r.Catalog()

@@ -186,10 +186,16 @@ func (in *interp) paintPattern(stroke bool, box image.Rectangle) {
 				in.st.Errors++
 				return
 			}
+			if cs.base.none {
+				return
+			}
 			r, g, b := in.doc.colorOf(cs.base, comps[:cs.base.n])
 			col = premul(r, g, b, alpha)
 		}
 		in.tiling(tp, p.e, p.m, cs.base, comps[:], col, a, box)
+		return
+	}
+	if p.e.shading.none {
 		return
 	}
 	in.paint = Paint{Color: color.RGBA{A: a}}
@@ -215,7 +221,7 @@ func (in *interp) shadingOp(sc *content.Scanner, res pdf.Dict) {
 		return
 	}
 	a := unit8(in.gs.fillAlpha)
-	if a == 0 {
+	if a == 0 || e.none {
 		return
 	}
 	in.paint = Paint{Color: color.RGBA{A: a}}

@@ -34,6 +34,9 @@ type imageResult struct {
 	// recovered reports that the data was damaged and the image may be
 	// partial.
 	recovered bool
+	// none says the image's colours are all in the colorant /None, which
+	// marks nothing.
+	none bool
 }
 
 // planeUse is what the samples of a plane are read as.
@@ -402,6 +405,9 @@ func (dc *imageDecoder) colorSpace(dict pdf.Dict, use planeUse) (*colorSpace, bo
 	}
 	if approx != "" {
 		dc.out.approx = approx
+	}
+	if use == useColor {
+		dc.out.none = cs.none
 	}
 	return cs, true
 }

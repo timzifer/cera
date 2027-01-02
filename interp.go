@@ -978,6 +978,9 @@ func (in *interp) drawImage(r *imageResult) {
 		}
 		return
 	}
+	if r.none {
+		return
+	}
 	if img.softMask && in.gs.smask != nil {
 		// An image's /SMask overrides the soft mask of the graphics
 		// state; blend mode and alpha still apply (PDF 2.0, Table 87).

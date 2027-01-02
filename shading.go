@@ -67,6 +67,9 @@ type Shading struct {
 type shadingEntry struct {
 	full, plain *Shading
 	feature     string
+	// none says its colours are all in the colorant /None, which marks
+	// nothing.
+	none bool
 }
 
 // Bounds of what is read.
@@ -114,6 +117,7 @@ func (d *Document) readShading(o pdf.Object, res pdf.Dict) *shadingEntry {
 	if cs == nil || cs.kind == csPattern || kind < 1 || kind > 7 {
 		return e
 	}
+	e.none = cs.none
 	sh := &Shading{Type: kind, Matrix: identity}
 	var fn function
 	if f, ok := dict.Lookup("Function"); ok {
